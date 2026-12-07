@@ -95,6 +95,7 @@ export class ProductionDnsEngine {
         this.server.on('error', (err) => {
           console.error('[FUF Institutional Engine] UDP Error on Port 53:', err);
           this.server?.close();
+          this.server = null;
           reject(err);
         });
 

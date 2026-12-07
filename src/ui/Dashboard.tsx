@@ -58,6 +58,7 @@ export const Dashboard: React.FC = () => {
   });
   const [shieldActive, setShieldActive] = useState(false);
   const [pulsing, setPulsing] = useState(false);
+  const [daemonError, setDaemonError] = useState<string | null>(null);
   const [showMobileModal, setShowMobileModal] = useState(false);
   const [mobileTab, setMobileTab] = useState<'ios' | 'android'>('android');
 
@@ -69,6 +70,7 @@ export const Dashboard: React.FC = () => {
           const data = await res.json();
           setStats(data);
           setShieldActive(Boolean(data.running));
+          setDaemonError(null);
         }
       } catch {
         setStats((prev) => ({ ...prev, running: false, fastestUpstream: 'Daemon Offline (:5354)' }));
@@ -83,25 +85,45 @@ export const Dashboard: React.FC = () => {
 
   const toggleShield = async () => {
     const nextState = !shieldActive;
+    setDaemonError(null);
     setShieldActive(nextState);
     try {
-      await fetch('http://127.0.0.1:5354/api/toggle', {
+      const res = await fetch('http://127.0.0.1:5354/api/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: nextState }),
       });
-    } catch (e) {}
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      setShieldActive(Boolean(data.running));
+    } catch {
+      setShieldActive(false);
+      const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+      setDaemonError(
+        isHttps
+          ? 'Local PC Daemon (:5354) unreachable from HTTPS or not started. Run FUF-ULTRA-LAUNCHER.bat as Administrator to open http://localhost:5173/dashboard.html.'
+          : 'Local Windows DNS Daemon (127.0.0.1:5354) is offline. Run FUF-ULTRA-LAUNCHER.bat as Administrator first.'
+      );
+    }
   };
 
   const triggerInstantPulse = async () => {
     setPulsing(true);
     try {
-      await fetch('http://127.0.0.1:5354/api/toggle', {
+      const res = await fetch('http://127.0.0.1:5354/api/toggle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: true }),
       });
-    } catch (e) {}
+      if (res.ok) {
+        setShieldActive(true);
+        setDaemonError(null);
+      }
+    } catch {
+      setDaemonError('Start Local PC Daemon (:5354) first via FUF-ULTRA-LAUNCHER.bat (Administrator).');
+    }
     setTimeout(() => setPulsing(false), 1000);
   };
 
@@ -254,7 +276,7 @@ export const Dashboard: React.FC = () => {
         {!stats.running && (
           <div className="rounded-2xl p-4 bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs font-mono">
             <span className="text-amber-300">
-              Local Windows DNS Daemon (127.0.0.1:5354) is not running. Start <code className="text-white">npm run daemon</code> as Administrator for live system DNS telemetry.
+              Local Windows DNS Daemon (127.0.0.1:5354) is not running. Run <code className="text-white">FUF-ULTRA-LAUNCHER.bat</code> (or <code className="text-white">bun run scripts/run_daemon.js</code>) as Administrator.
             </span>
             <span className="text-[10px] text-[#a1a1aa] shrink-0">0 simulated metrics shown</span>
           </div>
@@ -290,7 +312,7 @@ export const Dashboard: React.FC = () => {
               onToggle={toggleShield}
               pulsing={pulsing}
             />
-            <div className="mt-2 text-center">
+            <div className="mt-2 text-center space-y-2">
               <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-bold border ${
                 stats.running
                   ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
@@ -299,6 +321,11 @@ export const Dashboard: React.FC = () => {
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {stats.running ? 'Local DNS Engine Active' : 'Daemon Standby (Offline)'}
               </span>
+              {daemonError && (
+                <div className="max-w-xs mx-auto p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] font-mono text-red-300 leading-relaxed">
+                  {daemonError}
+                </div>
+              )}
             </div>
           </div>
 

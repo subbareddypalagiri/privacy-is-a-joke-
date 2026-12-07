@@ -69,13 +69,26 @@ echo     dns.fuf.internal  (or point static DNS to !IP!)
 echo ======================================================================
 echo.
 
-:: 5. Start Supervised Daemon in New Window (Self-Healing Watchdog)
-echo [*] Launching Self-Healing Sovereign Daemon Supervisor...
-start "FUF Daemon (Self-Healing Watchdog)" cmd /k "cd /d "%~dp0" && npx tsx scripts/daemon_watchdog.js"
+:: 5. Detect Runtime (Bun or Node/NPX) & Start Supervised Daemon
+set "BUN_EXE="
+where bun >nul 2>&1
+if %errorlevel% equ 0 (
+    set "BUN_EXE=bun"
+) else if exist "%USERPROFILE%\.bun\bin\bun.exe" (
+    set "BUN_EXE=%USERPROFILE%\.bun\bin\bun.exe"
+)
 
-:: 6. Launch Frontend Dashboard
-echo [*] Launching Cyberpunk Defense HUD...
-start "FUF Dashboard (Vite)" cmd /k "cd /d "%~dp0" && npm run dev"
+echo [*] Launching Self-Healing Sovereign Daemon Supervisor...
+if not "%BUN_EXE%"=="" (
+    echo [OK] Using Bun Runtime: "%BUN_EXE%"
+    start "FUF Daemon (Self-Healing Watchdog)" cmd /k "cd /d "%~dp0" && "%BUN_EXE%" run scripts/daemon_watchdog.js"
+    echo [*] Launching Cyberpunk Defense HUD...
+    start "FUF Dashboard (Vite)" cmd /k "cd /d "%~dp0" && "%BUN_EXE%" run dev"
+) else (
+    start "FUF Daemon (Self-Healing Watchdog)" cmd /k "cd /d "%~dp0" && npx tsx scripts/daemon_watchdog.js"
+    echo [*] Launching Cyberpunk Defense HUD...
+    start "FUF Dashboard (Vite)" cmd /k "cd /d "%~dp0" && npm run dev"
+)
 
 timeout /t 3 >nul
 
@@ -96,10 +109,10 @@ if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (
 if not !BROWSER_CMD!=="" (
     echo [OK] Found Chromium Browser: !BROWSER_CMD!
     echo [OK] Injecting FUF Extension from "%~dp0dist" directly into browser session...
-    start "" !BROWSER_CMD! --load-extension="%~dp0dist" --disable-features=DnsOverHttps "http://localhost:5173"
+    start "" !BROWSER_CMD! --load-extension="%~dp0dist" --disable-features=DnsOverHttps "http://localhost:5173/dashboard.html"
 ) else (
     echo [!] Defaulting to standard browser URL open...
-    start http://localhost:5173
+    start http://localhost:5173/dashboard.html
 )
 
 echo.

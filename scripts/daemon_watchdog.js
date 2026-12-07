@@ -40,9 +40,13 @@ function startSupervisedDaemon() {
   const daemonScript = path.join(__dirname, 'run_daemon.js');
   console.log(`[FUF Watchdog] 🛡️ Spawning Sovereign Daemon: ${daemonScript}`);
 
-  daemonProcess = spawn('npx', ['tsx', daemonScript], {
+  const isBun = Boolean(process.versions && process.versions.bun);
+  const runner = isBun ? process.execPath : 'npx';
+  const runnerArgs = isBun ? ['run', daemonScript] : ['tsx', daemonScript];
+
+  daemonProcess = spawn(runner, runnerArgs, {
     stdio: 'inherit',
-    shell: true,
+    shell: !isBun,
     env: { ...process.env, SHIELD_PORT: '53' }
   });
 
