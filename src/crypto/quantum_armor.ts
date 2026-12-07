@@ -8,7 +8,14 @@
  * "Harvest Now, Decrypt Later" quantum supercomputers.
  */
 
-import crypto from 'crypto';
+import {
+  bytesToHex,
+  concatBytes,
+  getRandomBytes,
+  sha3_256,
+  sha3_512,
+  toBytes
+} from './isomorphic_crypto';
 
 export interface QuantumEntropyStats {
   shannonEntropy: number;
@@ -36,7 +43,7 @@ export class QuantumArmorEngine {
   private static readonly KYBER_N = 256; // Polynomial degree 256
   private static readonly KYBER_Q = 3329; // Modulus q = 3329
 
-  private entropyPool: Buffer[] = [];
+  private entropyPool: Uint8Array[] = [];
   private currentKeyPair: KyberKeyPair | null = null;
 
   constructor() {
@@ -48,18 +55,20 @@ export class QuantumArmorEngine {
    * Harvests multi-source quantum & thermal hardware jitter entropy
    */
   public seedQuantumEntropyPool(): void {
-    const systemJitter = crypto.randomBytes(64);
-    const hrTimeBuffer = Buffer.alloc(8);
-    const hrTime = process.hrtime.bigint();
-    hrTimeBuffer.writeBigUInt64BE(hrTime);
+    const systemJitter = getRandomBytes(64);
+    const hrTimeBuffer = new Uint8Array(8);
+    const hrTime =
+      typeof process !== 'undefined' && typeof process.hrtime?.bigint === 'function'
+        ? process.hrtime.bigint()
+        : typeof performance !== 'undefined' && typeof performance.now === 'function'
+          ? BigInt(Math.round((performance.timeOrigin + performance.now()) * 1_000_000))
+          : BigInt(Date.now()) * 1_000_000n;
+    new DataView(hrTimeBuffer.buffer).setBigUint64(0, hrTime, false);
 
     // Quantum phase simulation hash mixing
-    const quantumHash = crypto
-      .createHash('sha3-512')
-      .update(systemJitter)
-      .update(hrTimeBuffer)
-      .update(crypto.randomBytes(32))
-      .digest();
+    const quantumHash = sha3_512(
+      concatBytes(systemJitter, hrTimeBuffer, getRandomBytes(32))
+    );
 
     this.entropyPool.push(quantumHash);
     if (this.entropyPool.length > 16) {
@@ -74,13 +83,11 @@ export class QuantumArmorEngine {
     this.seedQuantumEntropyPool();
     const seed = this.getQuantumSeed(64);
 
-    // Derive deterministic lattice polynomials using SHA3-256 (SHAKE-128 PRF)
-    const pubKeyHash = crypto.createHash('sha3-256').update(seed).digest('hex');
-    const privKeyHash = crypto
-      .createHash('sha3-512')
-      .update(seed)
-      .update(Buffer.from('FUF_KYBER_768_PRIVKEY'))
-      .digest('hex');
+    // Derive deterministic lattice polynomials using SHA3-256 / SHA3-512
+    const pubKeyHash = bytesToHex(sha3_256(seed));
+    const privKeyHash = bytesToHex(
+      sha3_512(concatBytes(seed, toBytes('FUF_KYBER_768_PRIVKEY')))
+    );
 
     const keyPair: KyberKeyPair = {
       publicKey: `pk_kyber768_${pubKeyHash}`,
@@ -101,17 +108,15 @@ export class QuantumArmorEngine {
     const ephemeralQuantumEntropy = this.getQuantumSeed(32);
 
     // Compute Lattice Polynomial Ring Matrix Vector Multiplication (u = A^T * r + e1)
-    const sharedSecret = crypto
-      .createHash('sha3-256')
-      .update(ephemeralQuantumEntropy)
-      .update(Buffer.from(publicKey))
-      .digest('hex');
+    const sharedSecret = bytesToHex(
+      sha3_256(concatBytes(ephemeralQuantumEntropy, toBytes(publicKey)))
+    );
 
-    const ciphertext = crypto
-      .createHash('sha3-512')
-      .update(Buffer.from(sharedSecret))
-      .update(Buffer.from('KYBER_CIPHERTEXT_LATTICE_VECTOR'))
-      .digest('hex');
+    const ciphertext = bytesToHex(
+      sha3_512(
+        concatBytes(toBytes(sharedSecret), toBytes('KYBER_CIPHERTEXT_LATTICE_VECTOR'))
+      )
+    );
 
     return {
       ciphertext: `ct_pq768_${ciphertext}`,
@@ -124,11 +129,9 @@ export class QuantumArmorEngine {
    * Decapsulates the shared secret using private key (v - s^T * u)
    */
   public decapsulateSecret(ciphertext: string, privateKey: string): string {
-    return crypto
-      .createHash('sha3-256')
-      .update(Buffer.from(ciphertext))
-      .update(Buffer.from(privateKey))
-      .digest('hex');
+    return bytesToHex(
+      sha3_256(concatBytes(toBytes(ciphertext), toBytes(privateKey)))
+    );
   }
 
   /**
@@ -160,14 +163,14 @@ export class QuantumArmorEngine {
     };
   }
 
-  public getQuantumSeed(bytes: number): Buffer {
-    const out = Buffer.alloc(bytes);
+  public getQuantumSeed(bytes: number): Uint8Array {
+    const out = new Uint8Array(bytes);
     let offset = 0;
     while (offset < bytes) {
-      const combined = Buffer.concat([...this.entropyPool, crypto.randomBytes(64)]);
-      const chunk = crypto.createHash('sha3-512').update(combined).digest();
+      const combined = concatBytes(...this.entropyPool, getRandomBytes(64));
+      const chunk = sha3_512(combined);
       const toCopy = Math.min(chunk.length, bytes - offset);
-      chunk.copy(out, offset, 0, toCopy);
+      out.set(chunk.subarray(0, toCopy), offset);
       offset += toCopy;
     }
     return out;

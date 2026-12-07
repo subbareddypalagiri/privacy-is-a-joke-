@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   ShoppingBag, ShieldAlert, ShieldCheck, ArrowRight, Ban, 
   Sparkles, CheckCircle2, Zap, Smartphone, ExternalLink, RefreshCw,
@@ -34,11 +34,11 @@ export const StalkerDecouplerTestBench: React.FC = () => {
   const [pqcMetrics, setPqcMetrics] = useState<any | null>(null);
   const [icebergReport, setIcebergReport] = useState<any | null>(null);
 
-  const decoupler = new CrossAppTelemetryDecoupler();
-  const firstPartyShield = new FirstPartyProxyShield();
-  const stunFilter = new WebRtcStunFilter();
-  const dpiShield = new DeepPacketInspectionShield();
-  const quantumEngine = new QuantumArmorEngine();
+  const decoupler = useMemo(() => new CrossAppTelemetryDecoupler(), []);
+  const firstPartyShield = useMemo(() => new FirstPartyProxyShield(), []);
+  const stunFilter = useMemo(() => new WebRtcStunFilter(), []);
+  const dpiShield = useMemo(() => new DeepPacketInspectionShield(), []);
+  const quantumEngine = useMemo(() => new QuantumArmorEngine(), []);
 
   const runSimulation = () => {
     setIsSimulating(true);

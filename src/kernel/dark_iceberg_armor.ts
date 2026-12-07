@@ -10,7 +10,7 @@
  *  - Depth -4: Off-Wire Household Graph & Residential IP Egress Decoupler
  */
 
-import crypto from 'crypto';
+import { bytesToHex, getRandomBytes, sha256 } from '../crypto/isomorphic_crypto';
 
 // =========================================================================
 // DEPTH -1: RF & PHY-LAYER MODULATION DEFENSE
@@ -66,8 +66,9 @@ export class CellularBasebandShield {
    */
   public concealImsiIdentity(rawImsi: string = '404450123456789'): BasebandShieldReport {
     // Ephemeral ECIES public key encryption token
-    const ephemeralKey = crypto.randomBytes(16).toString('hex');
-    const suciToken = `SUCI_0x${ephemeralKey.substring(0, 8)}_${crypto.createHash('sha256').update(rawImsi + ephemeralKey).digest('hex').substring(0, 16)}`;
+    const ephemeralKey = bytesToHex(getRandomBytes(16));
+    const suciDigest = bytesToHex(sha256(rawImsi + ephemeralKey));
+    const suciToken = `SUCI_0x${ephemeralKey.substring(0, 8)}_${suciDigest.substring(0, 16)}`;
 
     return {
       permanentImsi: 'REDACTED_PERMANENT_HARDWARE_ID',
