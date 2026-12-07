@@ -88,9 +88,8 @@ export function downloadExtensionZip() {
 
 export function downloadAndroidApk() {
   const a = document.createElement('a');
-  a.href = 'https://github.com/subbareddypalagiri/privacy-is-a-joke-/releases/download/v1.0.0/FUF-Sovereign-Android-v1.0.0-Debug.apk';
+  a.href = '/downloads/FUF-Sovereign-v1.0.0.apk';
   a.download = 'FUF-Sovereign-v1.0.0.apk';
-  a.target = '_blank';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

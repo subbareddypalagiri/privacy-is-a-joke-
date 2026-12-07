@@ -40,17 +40,17 @@ export const Popup: React.FC = () => {
           }
         });
       } else {
-        // Fallback for dev mode / preview
+        // Fallback when opened outside Chrome Extension context (zeroed real defaults, no fake counters)
         setState({
-          enabled: true,
+          enabled: false,
           activeZone: 'WILD_WEB',
-          currentDomain: 'instagram.com',
+          currentDomain: typeof window !== 'undefined' ? window.location.hostname || 'preview' : 'preview',
           counters: {
-            trackersBlocked: 142,
-            canvasScrambles: 48,
-            audioScrambles: 12,
-            hardwareMasks: 64,
-            poisonQueriesDispatched: 19,
+            trackersBlocked: 0,
+            canvasScrambles: 0,
+            audioScrambles: 0,
+            hardwareMasks: 0,
+            poisonQueriesDispatched: 0,
           },
           features: {
             canvasFarbling: true,
@@ -60,23 +60,8 @@ export const Popup: React.FC = () => {
             aiPoisoning: true,
             smartBankingWhitelist: true,
           },
-          trustedDomains: ['hdfcbank.com', 'sbi.co.in'],
-          recentEvents: [
-            {
-              id: '1',
-              timestamp: Date.now() - 10000,
-              type: 'CANVAS_SCRAMBLE',
-              domain: 'instagram.com',
-              details: 'Canvas 2D getImageData fuzzed (300x150px)',
-            },
-            {
-              id: '2',
-              timestamp: Date.now() - 45000,
-              type: 'AI_POISON',
-              domain: 'global-ai-graph',
-              details: 'Dispatched synthetic entropy: "quantum key distribution protocols"',
-            },
-          ],
+          trustedDomains: ['hdfcbank.com', 'onlinesbi.sbi', 'uidai.gov.in'],
+          recentEvents: [],
         });
         setLoading(false);
       }

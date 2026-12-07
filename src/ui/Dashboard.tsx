@@ -11,10 +11,8 @@ import { LiveThreatRadar } from './components/LiveThreatRadar';
 import { LiveEntropyWaveform } from './components/LiveEntropyWaveform';
 import { LiveInterceptStream } from './components/LiveInterceptStream';
 import { AnimatedMetricCounter } from './components/AnimatedMetricCounter';
-import { NeuromorphicTremorOscilloscope } from './components/NeuromorphicTremorOscilloscope';
-import { QuantumEntanglementScope } from './components/QuantumEntanglementScope';
+import { CanvasTestBench } from './components/CanvasTestBench';
 import { LiveEvasionTestBench } from './components/LiveEvasionTestBench';
-import { MilitaryEcosystemMatrix } from './components/MilitaryEcosystemMatrix';
 import { StalkerDecouplerTestBench } from './components/StalkerDecouplerTestBench';
 import { 
   downloadIosMobileconfig, 
@@ -23,7 +21,6 @@ import {
   downloadAndroidApk,
   ANDROID_RECOMMENDED_DOT 
 } from './download_helpers';
-import { NativeVpnBridge } from '../core/native_vpn_bridge';
 
 interface DaemonStats {
   running: boolean;
@@ -44,25 +41,25 @@ interface DaemonStats {
 
 export const Dashboard: React.FC = () => {
   const [stats, setStats] = useState<DaemonStats>({
-    running: true,
+    running: false,
     uptimeSeconds: 0,
-    memoryUsageMb: 12.4,
-    cacheHitRatio: 100,
+    memoryUsageMb: 0,
+    cacheHitRatio: 0,
     totalQueries: 0,
     blockedQueries: 0,
     forwardedQueries: 0,
     cachedQueries: 0,
     cnameUncloaked: 0,
-    shannonEntropyBits: 2.58,
-    entropyPercentage: 100,
-    activePersona: 'Quantum Computing & Topological Matter',
-    fastestUpstream: 'Cloudflare-Primary (DoH)',
+    shannonEntropyBits: 0,
+    entropyPercentage: 0,
+    activePersona: 'Offline (Connect Daemon)',
+    fastestUpstream: 'Not Connected',
     recentSecurityEvents: [],
   });
-  const [shieldActive, setShieldActive] = useState(true);
+  const [shieldActive, setShieldActive] = useState(false);
   const [pulsing, setPulsing] = useState(false);
   const [showMobileModal, setShowMobileModal] = useState(false);
-  const [mobileTab, setMobileTab] = useState<'ios' | 'android'>('ios');
+  const [mobileTab, setMobileTab] = useState<'ios' | 'android'>('android');
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -71,8 +68,12 @@ export const Dashboard: React.FC = () => {
         if (res.ok) {
           const data = await res.json();
           setStats(data);
+          setShieldActive(Boolean(data.running));
         }
-      } catch (e) {}
+      } catch {
+        setStats((prev) => ({ ...prev, running: false, fastestUpstream: 'Daemon Offline (:5354)' }));
+        setShieldActive(false);
+      }
     };
 
     fetchStats();
@@ -249,8 +250,15 @@ export const Dashboard: React.FC = () => {
           </div>
         </section>
  
-        {/* DEFCON-1 Military Sovereign Unified Ecosystem Matrix */}
-        <MilitaryEcosystemMatrix />
+        {/* Honest Local Daemon Connection Notice when offline */}
+        {!stats.running && (
+          <div className="rounded-2xl p-4 bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs font-mono">
+            <span className="text-amber-300">
+              Local Windows DNS Daemon (127.0.0.1:5354) is not running. Start <code className="text-white">npm run daemon</code> as Administrator for live system DNS telemetry.
+            </span>
+            <span className="text-[10px] text-[#a1a1aa] shrink-0">0 simulated metrics shown</span>
+          </div>
+        )}
 
         {/* Central Tactical Tri-Pillar: Radar, Switch, Shannon Waveform */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
@@ -259,16 +267,20 @@ export const Dashboard: React.FC = () => {
           <div className="lg:col-span-4 rounded-2xl p-5 bg-[#0c0c0e]/90 border border-[#27272a] shadow-xl flex flex-col items-center">
             <div className="w-full flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
-                <Radio className="w-4 h-4 text-amber-400 animate-pulse" />
+                <Radio className={`w-4 h-4 ${stats.running ? 'text-amber-400 animate-pulse' : 'text-zinc-500'}`} />
                 <span className="text-xs font-bold font-mono tracking-tight text-white">
-                  Threat Deflection Radar
+                  Live DNS Deflection Map
                 </span>
               </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
-                360° Sweep Active
+              <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border font-semibold ${stats.running ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-zinc-800 text-zinc-400 border-zinc-700'}`}>
+                {stats.running ? 'Listening' : 'Offline'}
               </span>
             </div>
-            <LiveThreatRadar blockedCount={stats.blockedQueries} />
+            <LiveThreatRadar
+              blockedCount={stats.blockedQueries}
+              events={stats.recentSecurityEvents}
+              active={stats.running}
+            />
           </div>
 
           {/* Center Master Shield Switch */}
@@ -279,9 +291,13 @@ export const Dashboard: React.FC = () => {
               pulsing={pulsing}
             />
             <div className="mt-2 text-center">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-bold border ${
+                stats.running
+                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                  : 'bg-zinc-800/80 text-zinc-400 border-zinc-700'
+              }`}>
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                All Observation Doors Sealed • Zero Leakage
+                {stats.running ? 'Local DNS Engine Active' : 'Daemon Standby (Offline)'}
               </span>
             </div>
           </div>
@@ -296,8 +312,8 @@ export const Dashboard: React.FC = () => {
                 </span>
               </div>
               <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#18181b] border border-[#27272a] text-[10px] font-mono font-bold text-amber-300">
-                <Sparkles className="w-3 h-3 text-amber-400 animate-pulse" />
-                <span>{(stats.shannonEntropyBits || 2.58).toFixed(2)} BITS / MAX</span>
+                <Sparkles className="w-3 h-3 text-amber-400" />
+                <span>{(stats.shannonEntropyBits || 0).toFixed(2)} BITS</span>
               </div>
             </div>
             <LiveEntropyWaveform
@@ -308,10 +324,9 @@ export const Dashboard: React.FC = () => {
 
         </section>
  
-        {/* Tier-0 Quantum Cryptographic & Neuromorphic Oscilloscope Telemetry Pair */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-          <NeuromorphicTremorOscilloscope />
-          <QuantumEntanglementScope />
+        {/* Real Canvas Fingerprint Probe */}
+        <section className="grid grid-cols-1 gap-6 items-stretch">
+          <CanvasTestBench />
         </section>
 
         {/* 16-Vector Sovereign Defense Grid Matrix */}
@@ -320,14 +335,14 @@ export const Dashboard: React.FC = () => {
             <div>
               <h2 className="text-base font-bold font-mono tracking-tight text-white flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-amber-400" />
-                <span>16-VECTOR SOVEREIGN DEFENSE GRID</span>
+                <span>IMPLEMENTED PRIVACY &amp; DNS DEFENSE LAYERS</span>
               </h2>
               <p className="text-xs text-[#71717a] font-mono mt-0.5">
-                Real-Time Client-Side Decoupling & Hardware Sanitization Matrix
+                Active DNS Sinkhole, CNAME Unmasking &amp; Browser Extension Armor
               </p>
             </div>
             <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
-              61/61 Strict Mathematical Guarantees
+              Verified Modules Only
             </span>
           </div>
 

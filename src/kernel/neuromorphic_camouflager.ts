@@ -92,7 +92,7 @@ export class NeuromorphicCamouflageEngine {
         x: finalX,
         y: finalY,
         timestampMs: Math.round(timeMs),
-        jerkDerivative: Math.round(jerk * 1000000) / 1000000,
+        jerkDerivative: Math.round(jerk * 1e9) / 1e9,
         tremorFreqHz: NeuromorphicCamouflageEngine.HUMAN_TREMOR_BASE_HZ,
         pressure: Math.min(1.0, Math.max(0.1, Math.round(pressure * 100) / 100))
       });

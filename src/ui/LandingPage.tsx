@@ -269,16 +269,15 @@ export default function LandingPage() {
                 </div>
                 <div className="hidden sm:block h-4 w-[1px] bg-[#27272a]" />
                 <div className="hidden sm:block">
-                  <h3 className="text-xs font-semibold text-white tracking-tight">Master Defense Console</h3>
-                  <p className="text-[10px] text-[#71717a]">Autonomous 17-Vector Interception Engine Active • 61/61 Rules Enforced</p>
+                  <h3 className="text-xs font-semibold text-white tracking-tight">FUF Privacy Engine</h3>
+                  <p className="text-[10px] text-[#71717a]">On-Device DNS Firewall + Browser Extension + Zone A Safe-Pass</p>
                 </div>
               </div>
 
               {/* Right Search & Live Status */}
               <div className="flex items-center gap-2.5">
-                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                  PORT 53 ACTIVE
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                  WEB PREVIEW
                 </span>
                 <button
                   onClick={() => window.open('/dashboard.html', '_self')}
@@ -305,7 +304,7 @@ export default function LandingPage() {
                   <LiveThreatRadar />
                 </div>
                 <p className="text-[11px] text-[#71717a] text-center font-mono mt-2">
-                  61/61 Mathematical Proofs Armed
+                  Open Local Dashboard for Live Daemon Logs
                 </p>
               </div>
 
@@ -878,7 +877,7 @@ export default function LandingPage() {
             One App Install. Total Coverage.<br className="hidden sm:block" /> Every Device. Every Platform.
           </h2>
           <p className="text-sm text-[#a1a1aa] mt-3 max-w-2xl mx-auto leading-relaxed">
-            FUF deploys across all 4 attack surfaces simultaneously — Android App, iOS Armor, Windows Desktop, and Browser Extension. 28 military-grade defense vectors running 24/7.
+            FUF deploys across Android (Local VpnService DNS Firewall), iOS (Encrypted DoH Profile), Windows (Port 53 DNS Daemon), and Chrome/Edge (MV3 Extension).
           </p>
         </div>
 
@@ -943,10 +942,10 @@ export default function LandingPage() {
         {/* Stats Bar */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-6 rounded-2xl bg-[#0c0c0e] border border-[#27272a]">
           {[
-            { value: '28', label: 'Military Vectors', color: 'text-amber-400' },
-            { value: '150k+', label: 'Domains Blocked', color: 'text-red-400' },
-            { value: '0ms', label: 'Bank Delay', color: 'text-emerald-400' },
-            { value: '4', label: 'Platforms Covered', color: 'text-blue-400' },
+            { value: '66,376', label: 'Verified Blocklist Rules', color: 'text-red-400' },
+            { value: 'DoH / UDP', label: 'Encrypted Upstream DNS', color: 'text-amber-400' },
+            { value: '0ms', label: 'Zone A Bank Safe-Pass', color: 'text-emerald-400' },
+            { value: '0 Root', label: 'Android VpnService Mode', color: 'text-blue-400' },
           ].map((s) => (
             <div key={s.label} className="text-center">
               <div className={`text-2xl sm:text-3xl font-bold font-display ${s.color}`}>{s.value}</div>

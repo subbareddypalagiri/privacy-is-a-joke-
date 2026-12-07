@@ -4,13 +4,18 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.VpnService;
+
 import androidx.activity.result.ActivityResult;
+
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "FufVpn")
 public class FufVpnPlugin extends Plugin {
@@ -69,6 +74,98 @@ public class FufVpnPlugin extends Plugin {
         ret.put("success", true);
         ret.put("active", false);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getVpnStats(PluginCall call) {
+        JSONObject stats = FufVpnService.getStatsJson(getContext());
+        try {
+            JSObject ret = JSObject.fromJSONObject(stats);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to serialize stats: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void resetStats(PluginCall call) {
+        FufVpnService.resetStats(getContext());
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearLogs(PluginCall call) {
+        FufVpnService.clearLogs();
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setUpstreamMode(PluginCall call) {
+        String mode = call.getString("mode", "cloudflare_doh");
+        FufVpnService.setUpstreamMode(getContext(), mode);
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("upstreamMode", FufVpnService.upstreamMode);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void addCustomRule(PluginCall call) {
+        String domain = call.getString("domain", "");
+        String action = call.getString("action", "block");
+        TrackerBlocklist bl = FufVpnService.getBlocklist(getContext());
+        if ("allow".equalsIgnoreCase(action)) {
+            bl.addCustomAllow(domain);
+        } else {
+            bl.addCustomBlock(domain);
+        }
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("totalRules", bl.getTotalRuleCount());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void removeCustomRule(PluginCall call) {
+        String domain = call.getString("domain", "");
+        TrackerBlocklist bl = FufVpnService.getBlocklist(getContext());
+        bl.removeCustomRule(domain);
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("totalRules", bl.getTotalRuleCount());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getCustomRules(PluginCall call) {
+        TrackerBlocklist bl = FufVpnService.getBlocklist(getContext());
+        JSObject ret = new JSObject();
+        ret.put("blocked", new JSArray(bl.getCustomBlocks()));
+        ret.put("allowed", new JSArray(bl.getCustomAllows()));
+        ret.put("totalRules", bl.getTotalRuleCount());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void probeDomain(PluginCall call) {
+        String domain = call.getString("domain", "");
+        if (domain == null || domain.trim().isEmpty()) {
+            call.reject("Domain is required");
+            return;
+        }
+        new Thread(() -> {
+            JSONObject probeResult = FufVpnService.probeDomainReal(getContext(), domain.trim());
+            try {
+                JSObject ret = JSObject.fromJSONObject(probeResult);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Probe serialization error: " + e.getMessage());
+            }
+        }).start();
     }
 
     private void startServiceDirectly() {
