@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: write
+
 jobs:
   audit-and-build:
     name: 45-Vector Sovereign Audit & Extension Build
@@ -18,7 +21,7 @@ jobs:
       - name: Setup Node.js Environment
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install Dependencies
@@ -55,7 +58,7 @@ jobs:
       - name: Setup Node.js Environment
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install Dependencies
@@ -78,10 +81,10 @@ jobs:
       - name: Grant Execute Permission to Gradle
         run: chmod +x android/gradlew
 
-      - name: Compile Debug APK with Gradle
+      - name: Run Unit Tests & Compile Debug APK with Gradle
         run: |
           cd android
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew test assembleDebug --no-daemon --stacktrace
 
       - name: Upload Native Android APK Artifact
         uses: actions/upload-artifact@v4
@@ -102,7 +105,7 @@ jobs:
       - name: Setup Node.js Environment
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install Dependencies
@@ -112,9 +115,7 @@ jobs:
         run: npm run build
 
       - name: Package Windows Desktop App (NSIS Installer & Portable EXE)
-        run: npx electron-builder --win --x64
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --x64 --publish never
 
       - name: Upload Windows Desktop Installer Artifact
         uses: actions/upload-artifact@v4
@@ -122,3 +123,45 @@ jobs:
           name: FUF-Sovereign-Windows-Desktop-v1.0.0
           path: dist_installer/*.exe
           retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release v1.0.0
+    needs: [build-android-apk, build-windows-exe]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Android APK Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: FUF-Sovereign-Android-v1.0.0-Debug
+          path: release-assets/apk
+
+      - name: Download Windows EXE Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: FUF-Sovereign-Windows-Desktop-v1.0.0
+          path: release-assets/win
+
+      - name: Prepare Clean Release Assets
+        run: |
+          mkdir -p release-assets/final
+          cp release-assets/apk/app-debug.apk release-assets/final/FUF-Sovereign-v1.0.0.apk
+          cp release-assets/win/*.exe release-assets/final/
+          cp public/downloads/FUF-Chrome-Extension.zip release-assets/final/
+          cp public/downloads/FUF-Windows-OneClick.zip release-assets/final/
+          ls -lh release-assets/final/
+
+      - name: Create / Update v1.0.0 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: FUF Sovereign v1.0.0
+          body: "Automated build of FUF Sovereign Android APK, Windows Desktop Installers (.exe), Chrome Extension ZIP, and Windows One-Click Package."
+          prerelease: false
+          files: release-assets/final/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
