@@ -14,9 +14,11 @@ import {
   RefreshCw,
   FlaskConical,
   Sliders,
-  Info,
   Globe,
   RotateCcw,
+  ChevronRight,
+  Zap,
+  Sparkles,
 } from 'lucide-react';
 import {
   NativeVpnBridge,
@@ -40,6 +42,8 @@ const TEST_TARGETS: Array<{ domain: string; role: string }> = [
   { domain: 'onlinesbi.sbi', role: 'Zone A Banking Safe-Pass' },
   { domain: 'example.com', role: 'Clean Organic Web' },
 ];
+
+type MobileTab = 'SHIELD' | 'LOGS' | 'VERIFY' | 'RULES';
 
 export const MobileShieldApp: React.FC = () => {
   const [stats, setStats] = useState<NativeVpnStats>({
@@ -67,7 +71,7 @@ export const MobileShieldApp: React.FC = () => {
   const [verifying, setVerifying] = useState(false);
   const [syncingFeed, setSyncingFeed] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<'LIVE' | 'VERIFY' | 'RULES' | 'ARCH'>('LIVE');
+  const [activeTab, setActiveTab] = useState<MobileTab>('SHIELD');
 
   const refreshData = useCallback(async () => {
     const s = await NativeVpnBridge.getStats();
@@ -129,14 +133,28 @@ export const MobileShieldApp: React.FC = () => {
     setErrorMsg(null);
     await NativeVpnBridge.addCustomRule(clean, action);
     setCustomDomain('');
-    await refreshRules();
-    await refreshData();
+    await Promise.all([refreshRules(), refreshData()]);
   };
 
   const handleRemoveRule = async (domain: string) => {
     await NativeVpnBridge.removeCustomRule(domain);
-    await refreshRules();
-    await refreshData();
+    await Promise.all([refreshRules(), refreshData()]);
+  };
+
+  const handleSyncThreatFeed = async () => {
+    setSyncingFeed(true);
+    setSyncStatus(null);
+    const res = await NativeVpnBridge.syncThreatFeed();
+    setSyncingFeed(false);
+    if (res?.success) {
+      setSyncStatus(
+        `Synced ${res.downloadedRules.toLocaleString()} live rules • ${res.totalRules.toLocaleString()} total active`
+      );
+      refreshData();
+      refreshRules();
+    } else {
+      setSyncStatus(res?.error || 'Sync failed (check internet connection)');
+    }
   };
 
   const runLiveProof = async () => {
@@ -185,12 +203,13 @@ export const MobileShieldApp: React.FC = () => {
     const h = Math.floor(sec / 3600);
     const m = Math.floor((sec % 3600) / 60);
     const s = sec % 60;
-    if (h > 0) return `${h}h ${m}m ${s}s`;
+    if (h > 0) return `${h}h ${m}m`;
     if (m > 0) return `${m}m ${s}s`;
     return `${s}s`;
   };
 
-  const filteredLogs = (stats.recentLogs || []).filter((log) => {
+  const recentLogs = stats.recentLogs || [];
+  const filteredLogs = recentLogs.filter((log) => {
     if (logFilter === 'ALL') return true;
     if (logFilter === 'BLOCKED') return log.action === 'BLOCKED';
     if (logFilter === 'BANK_SAFE') return log.action === 'BANK_SAFE';
@@ -202,28 +221,48 @@ export const MobileShieldApp: React.FC = () => {
       ? ((stats.blockedQueries / stats.totalQueries) * 100).toFixed(1)
       : '0.0';
 
+  const latestBlockedPreview = recentLogs.filter((l) => l.action === 'BLOCKED').slice(0, 3);
+
   return (
-    <div className="min-h-screen bg-[#050507] text-white font-sans pb-10 selection:bg-amber-500/30">
-      {/* Top Status Header */}
-      <header className="sticky top-0 z-30 bg-[#09090c]/95 backdrop-blur-xl border-b border-[#27272a] px-4 py-3.5">
-        <div className="max-w-xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
-              <Shield className="w-5 h-5 text-amber-400" />
+    <div className="fuf-mobile-shell min-h-screen bg-[#050507] text-white relative overflow-x-hidden pb-28">
+      {/* Ambient Depth Glow */}
+      <div
+        className="fixed -top-24 left-1/2 -translate-x-1/2 w-[420px] h-[280px] rounded-full pointer-events-none blur-[90px] transition-colors duration-700"
+        style={{
+          background: stats.active
+            ? 'radial-gradient(circle, rgba(16,185,129,0.28) 0%, rgba(5,150,105,0.06) 60%, transparent 100%)'
+            : 'radial-gradient(circle, rgba(245,158,11,0.22) 0%, rgba(217,119,6,0.05) 60%, transparent 100%)',
+        }}
+      />
+
+      {/* Sleek Non-Wrapping Top Header */}
+      <header className="sticky top-0 z-30 bg-[#050507]/90 backdrop-blur-xl border-b border-white/[0.06] px-4 py-3">
+        <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 transition-colors ${
+                stats.active
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-400'
+                  : 'bg-amber-500/15 border-amber-400/35 text-amber-400'
+              }`}
+            >
+              <Shield className="w-5 h-5" />
             </div>
-            <div>
-              <h1 className="text-sm font-bold tracking-tight text-white">FUF DNS Firewall</h1>
-              <p className="text-[10px] font-mono text-[#a1a1aa]">
-                On-Device Android VpnService • Zero Root
+            <div className="min-w-0">
+              <h1 className="text-[15px] font-bold text-white leading-tight truncate">
+                FUF Sovereign
+              </h1>
+              <p className="text-[11px] text-zinc-400 leading-tight truncate">
+                On-Device DNS Firewall
               </p>
             </div>
           </div>
 
           <div
-            className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold border flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-full text-[11px] font-mono font-semibold border flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
               stats.active
-                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                : 'bg-zinc-800 text-zinc-400 border-zinc-700'
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                : 'bg-zinc-900 text-zinc-400 border-white/10'
             }`}
           >
             <span
@@ -231,158 +270,213 @@ export const MobileShieldApp: React.FC = () => {
                 stats.active ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
               }`}
             />
-            <span>{stats.active ? `VPN ON • ${formatUptime(stats.uptimeSeconds)}` : 'VPN OFF'}</span>
+            <span>{stats.active ? `ON • ${formatUptime(stats.uptimeSeconds)}` : 'VPN OFF'}</span>
           </div>
         </div>
       </header>
 
-      <main className="max-w-xl mx-auto px-4 pt-5 space-y-4">
-        {/* 1-Tap Master Shield Toggle */}
-        <section
-          className={`rounded-3xl p-5 border transition-all ${
-            stats.active
-              ? 'bg-gradient-to-br from-[#0f1714] to-[#0a0c0e] border-emerald-500/40 shadow-[0_0_30px_rgba(16,185,129,0.12)]'
-              : 'bg-[#0c0c0f] border-[#27272a]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <span className="text-[10px] font-mono uppercase tracking-wider text-[#a1a1aa]">
-                Local Loopback Tunnel (10.111.0.1)
-              </span>
-              <h2 className="text-lg font-bold text-white mt-0.5">
-                {stats.active ? 'System-Wide Shield Active' : 'Protection Paused'}
-              </h2>
-              <p className="text-xs text-[#a1a1aa] mt-1 leading-relaxed">
-                {stats.active
-                  ? `Filtering all phone apps against ${stats.blocklistRuleCount.toLocaleString()} verified tracker rules.`
-                  : 'Tap Start to intercept and sinkhole tracker DNS queries across all installed apps.'}
-              </p>
-            </div>
-
-            <button
-              onClick={handleToggleVpn}
-              disabled={busy}
-              className={`shrink-0 w-16 h-16 rounded-2xl flex flex-col items-center justify-center gap-1 font-mono text-[10px] font-bold border transition-all active:scale-95 cursor-pointer ${
-                stats.active
-                  ? 'bg-emerald-500 text-black border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.4)]'
-                  : 'bg-amber-500 text-black border-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.3)]'
+      <main className="max-w-lg mx-auto px-4 pt-4 space-y-4 relative z-10">
+        {/* TAB 1: SHIELD HOME */}
+        {activeTab === 'SHIELD' && (
+          <>
+            {/* Apple-Style Centered Power Core Hero */}
+            <section
+              className={`fuf-mobile-card rounded-3xl p-6 text-center relative overflow-hidden transition-all ${
+                stats.active ? 'border-emerald-500/30' : 'border-amber-500/20'
               }`}
             >
-              <Power className="w-6 h-6" />
-              <span>{busy ? '...' : stats.active ? 'STOP' : 'START'}</span>
-            </button>
-          </div>
+              <div className="flex flex-col items-center">
+                <div className="relative w-36 h-36 flex items-center justify-center my-1">
+                  {/* Rotating Halo Ring */}
+                  <div
+                    className={`absolute inset-0 rounded-full p-[2px] ${
+                      stats.active ? 'fuf-halo-spin opacity-90' : 'opacity-35'
+                    }`}
+                    style={{
+                      background: stats.active
+                        ? 'conic-gradient(from 0deg, #10b981, #34d399, transparent 45%, #059669, #10b981)'
+                        : 'conic-gradient(from 0deg, #f59e0b, #fbbf24, transparent 55%, #b45309, #f59e0b)',
+                    }}
+                  >
+                    <div className="w-full h-full rounded-full bg-[#090a0e]" />
+                  </div>
 
-          {errorMsg && (
-            <div className="mt-3 p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 font-mono">
-              {errorMsg}
-            </div>
-          )}
+                  {/* Ambient Pulse Ring */}
+                  {stats.active && (
+                    <div className="absolute inset-2 rounded-full bg-emerald-500/15 animate-ping opacity-25 pointer-events-none" />
+                  )}
 
-          {stats.active && stats.totalQueries === 0 && (
-            <div className="mt-3 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 font-mono leading-relaxed">
-              VPN tunnel is UP. Open any app/browser to inspect queries, and keep Android Settings &rarr; Network &rarr; Private DNS on Automatic or Off.
-            </div>
-          )}
-        </section>
+                  {/* Tactile Center Power Button */}
+                  <button
+                    onClick={handleToggleVpn}
+                    disabled={busy}
+                    aria-label={stats.active ? 'Stop VPN Shield' : 'Start VPN Shield'}
+                    className={`relative z-10 w-28 h-28 rounded-full flex flex-col items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer border shadow-2xl ${
+                      stats.active
+                        ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 text-black border-emerald-300/60 shadow-[0_0_35px_rgba(16,185,129,0.45)]'
+                        : 'bg-gradient-to-b from-amber-400 to-orange-500 text-black border-amber-300/60 shadow-[0_0_28px_rgba(245,158,11,0.35)]'
+                    }`}
+                  >
+                    <Power className="w-8 h-8 stroke-[2.4]" />
+                    <span className="text-[11px] font-mono font-bold tracking-wider">
+                      {busy ? 'WAIT...' : stats.active ? 'ACTIVE' : 'START'}
+                    </span>
+                  </button>
+                </div>
 
-        {/* Real Cumulative Metrics (Zero Hardcoded/Random Numbers) */}
-        <section className="grid grid-cols-2 gap-3">
-          <div className="p-4 rounded-2xl bg-[#0c0c0f] border border-[#27272a]">
-            <div className="flex items-center justify-between text-[#71717a] mb-1">
-              <span className="text-[10px] font-mono uppercase">Trackers Blocked</span>
-              <ShieldAlert className="w-4 h-4 text-red-400" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-white">
-              {stats.blockedQueries.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-red-400 font-mono mt-0.5">
-              {blockRate}% block rate
-            </div>
-          </div>
+                <h2 className="text-lg font-bold text-white mt-3">
+                  {stats.active ? 'System-Wide Shield Active' : 'Protection Paused'}
+                </h2>
+                <p className="text-xs text-zinc-400 mt-1 max-w-[280px] leading-relaxed">
+                  {stats.active
+                    ? `Blocking trackers locally across all apps (${stats.blocklistRuleCount.toLocaleString()} rules)`
+                    : 'Tap the shield core above to route DNS through local zero-leak filtering'}
+                </p>
 
-          <div className="p-4 rounded-2xl bg-[#0c0c0f] border border-[#27272a]">
-            <div className="flex items-center justify-between text-[#71717a] mb-1">
-              <span className="text-[10px] font-mono uppercase">Total DNS Handled</span>
-              <Activity className="w-4 h-4 text-amber-400" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-white">
-              {stats.totalQueries.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-[#a1a1aa] font-mono mt-0.5">
-              {stats.cachedQueries} cached • {stats.forwardedQueries} DoH
-            </div>
-          </div>
+                <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.07] text-[11px] font-mono text-zinc-300">
+                  <Zap className="w-3 h-3 text-amber-400" />
+                  <span>TUN 10.111.0.1 • {stats.upstreamMode.replace('_', ' ').toUpperCase()}</span>
+                </div>
+              </div>
 
-          <div className="p-4 rounded-2xl bg-[#0c0c0f] border border-[#27272a]">
-            <div className="flex items-center justify-between text-[#71717a] mb-1">
-              <span className="text-[10px] font-mono uppercase">Zone A Bank-Safe</span>
-              <Landmark className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-white">
-              {stats.bankSafeQueries.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-emerald-400 font-mono mt-0.5">
-              SBI / HDFC / UPI bypassed
-            </div>
-          </div>
+              {errorMsg && (
+                <div className="mt-4 p-3 rounded-2xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 text-left">
+                  {errorMsg}
+                </div>
+              )}
 
-          <div className="p-4 rounded-2xl bg-[#0c0c0f] border border-[#27272a]">
-            <div className="flex items-center justify-between text-[#71717a] mb-1">
-              <span className="text-[10px] font-mono uppercase">Verified Blocklist</span>
-              <Lock className="w-4 h-4 text-cyan-400" />
-            </div>
-            <div className="text-2xl font-bold font-mono text-white">
-              {stats.blocklistRuleCount.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-cyan-400 font-mono mt-0.5">
-              OISD + AdTech + SDKs
-            </div>
-          </div>
-        </section>
+              {stats.active && stats.totalQueries === 0 && (
+                <div className="mt-4 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200 text-left leading-relaxed">
+                  Tunnel is ready. Open any browser/app, and keep Android Settings &rarr; Network &rarr; Private DNS on Automatic or Off.
+                </div>
+              )}
+            </section>
 
-        {/* Navigation Tabs */}
-        <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-[#0c0c0f] border border-[#27272a]">
-          {[
-            { id: 'LIVE', label: 'Live Logs', icon: Activity },
-            { id: 'VERIFY', label: 'Verify', icon: FlaskConical },
-            { id: 'RULES', label: 'Rules', icon: Sliders },
-            { id: 'ARCH', label: 'How It Works', icon: Info },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveSection(tab.id as any)}
-              className={`py-2 px-1 rounded-xl text-[11px] font-mono font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                activeSection === tab.id
-                  ? 'bg-amber-500 text-black'
-                  : 'text-[#a1a1aa] hover:text-white'
-              }`}
-            >
-              <tab.icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </div>
+            {/* 2x2 Bento Telemetry Cards */}
+            <section className="grid grid-cols-2 gap-3">
+              <div className="fuf-mobile-card rounded-2xl p-4">
+                <div className="flex items-center justify-between text-zinc-400 mb-1.5">
+                  <span className="text-[11px] font-medium">Trackers Blocked</span>
+                  <ShieldAlert className="w-4 h-4 text-red-400" />
+                </div>
+                <div className="text-2xl font-bold font-mono text-white">
+                  {stats.blockedQueries.toLocaleString()}
+                </div>
+                <div className="text-[11px] text-red-400 font-medium mt-1">
+                  {blockRate}% block rate
+                </div>
+              </div>
 
-        {/* SECTION 1: LIVE REAL DNS QUERY STREAM */}
-        {activeSection === 'LIVE' && (
-          <section className="rounded-2xl p-4 bg-[#0c0c0f] border border-[#27272a] space-y-3">
+              <div className="fuf-mobile-card rounded-2xl p-4">
+                <div className="flex items-center justify-between text-zinc-400 mb-1.5">
+                  <span className="text-[11px] font-medium">DNS Queries</span>
+                  <Activity className="w-4 h-4 text-amber-400" />
+                </div>
+                <div className="text-2xl font-bold font-mono text-white">
+                  {stats.totalQueries.toLocaleString()}
+                </div>
+                <div className="text-[11px] text-zinc-400 mt-1">
+                  {stats.cachedQueries} cached • {stats.forwardedQueries} DoH
+                </div>
+              </div>
+
+              <div className="fuf-mobile-card rounded-2xl p-4">
+                <div className="flex items-center justify-between text-zinc-400 mb-1.5">
+                  <span className="text-[11px] font-medium">Bank Safe-Pass</span>
+                  <Landmark className="w-4 h-4 text-emerald-400" />
+                </div>
+                <div className="text-2xl font-bold font-mono text-white">
+                  {stats.bankSafeQueries.toLocaleString()}
+                </div>
+                <div className="text-[11px] text-emerald-400 mt-1">
+                  SBI • HDFC • UPI Safe
+                </div>
+              </div>
+
+              <button
+                onClick={() => setActiveTab('RULES')}
+                className="fuf-mobile-card rounded-2xl p-4 text-left cursor-pointer active:scale-[0.98] transition-transform"
+              >
+                <div className="flex items-center justify-between text-zinc-400 mb-1.5">
+                  <span className="text-[11px] font-medium">Blocklist Rules</span>
+                  <Lock className="w-4 h-4 text-cyan-400" />
+                </div>
+                <div className="text-2xl font-bold font-mono text-white">
+                  {stats.blocklistRuleCount.toLocaleString()}
+                </div>
+                <div className="text-[11px] text-cyan-400 mt-1 flex items-center gap-1">
+                  <span>Manage &amp; Sync</span>
+                  <ChevronRight className="w-3 h-3" />
+                </div>
+              </button>
+            </section>
+
+            {/* Latest Blocked Trackers Preview */}
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-400" />
+                  <h3 className="text-xs font-semibold text-white">Latest Blocked Activity</h3>
+                </div>
+                <button
+                  onClick={() => {
+                    setLogFilter('BLOCKED');
+                    setActiveTab('LOGS');
+                  }}
+                  className="text-[11px] font-medium text-amber-400 flex items-center gap-0.5 cursor-pointer"
+                >
+                  <span>View all</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {latestBlockedPreview.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-2">
+                  {stats.active
+                    ? 'Listening silently — blocked ads & SDK domains will appear here automatically.'
+                    : 'Start the Shield to watch real tracker domains get blocked.'}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {latestBlockedPreview.map((log, idx) => (
+                    <div
+                      key={`${log.timestamp}-${log.domain}-${idx}`}
+                      className="px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.05] flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-mono text-white truncate">{log.domain}</p>
+                        <p className="text-[10px] text-zinc-400">{log.category}</p>
+                      </div>
+                      <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-red-500/15 text-red-300 border border-red-500/25 shrink-0">
+                        0.0.0.0
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {/* TAB 2: LIVE DNS INTERCEPT LOGS */}
+        {activeTab === 'LOGS' && (
+          <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold font-mono text-white">
-                REAL-TIME OS DNS INTERCEPT LOGS
-              </h3>
-              <div className="flex items-center gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Live DNS Intercept Feed</h3>
+                <p className="text-[11px] text-zinc-400">Real-time system queries on this phone</p>
+              </div>
+              <div className="flex items-center gap-1.5">
                 <button
                   onClick={() => NativeVpnBridge.clearLogs().then(refreshData)}
-                  className="text-[10px] font-mono px-2 py-1 rounded-lg bg-[#18181b] text-[#a1a1aa] hover:text-white border border-[#27272a] flex items-center gap-1 cursor-pointer"
+                  className="text-[11px] px-2.5 py-1.5 rounded-xl bg-white/[0.05] text-zinc-300 border border-white/10 flex items-center gap-1 cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Clear</span>
                 </button>
                 <button
                   onClick={() => NativeVpnBridge.resetStats().then(refreshData)}
-                  className="text-[10px] font-mono px-2 py-1 rounded-lg bg-[#18181b] text-[#a1a1aa] hover:text-white border border-[#27272a] flex items-center gap-1 cursor-pointer"
+                  className="text-[11px] px-2.5 py-1.5 rounded-xl bg-white/[0.05] text-zinc-300 border border-white/10 flex items-center gap-1 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset</span>
@@ -395,57 +489,56 @@ export const MobileShieldApp: React.FC = () => {
                 <button
                   key={f}
                   onClick={() => setLogFilter(f)}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border cursor-pointer shrink-0 ${
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-medium border cursor-pointer shrink-0 whitespace-nowrap transition-colors ${
                     logFilter === f
-                      ? 'bg-white text-black border-white'
-                      : 'bg-[#141417] text-[#a1a1aa] border-[#27272a]'
+                      ? 'bg-white text-black border-white font-semibold'
+                      : 'bg-white/[0.04] text-zinc-400 border-white/[0.07]'
                   }`}
                 >
-                  {f}
+                  {f === 'BANK_SAFE' ? 'Bank Safe' : f === 'ALL' ? 'All' : f.charAt(0) + f.slice(1).toLowerCase()}
                 </button>
               ))}
             </div>
 
-            <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-0.5">
               {filteredLogs.length === 0 ? (
-                <div className="py-10 text-center text-xs font-mono text-[#71717a]">
+                <div className="py-12 text-center text-xs text-zinc-500 leading-relaxed">
                   {stats.active
-                    ? 'No DNS queries captured yet. Open Chrome, Flipkart, or YouTube on this phone to watch real queries appear here.'
-                    : 'Turn ON the VPN switch above to capture real device DNS traffic.'}
+                    ? 'No matching DNS queries yet. Open Chrome, Instagram, or Flipkart to see live traffic here.'
+                    : 'Turn ON the Shield on the Home tab to capture live device queries.'}
                 </div>
               ) : (
                 filteredLogs.map((log, i) => (
                   <div
                     key={`${log.timestamp}-${log.domain}-${i}`}
-                    className="p-2.5 rounded-xl bg-[#141417] border border-[#27272a] flex items-center justify-between gap-2"
+                    className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
-                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                          className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-md border ${
                             log.action === 'BLOCKED'
-                              ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                              ? 'bg-red-500/15 text-red-300 border-red-500/30'
                               : log.action === 'BANK_SAFE'
-                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                               : log.action === 'CACHED'
-                              ? 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30'
+                              ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
                               : 'bg-zinc-800 text-zinc-300 border-zinc-700'
                           }`}
                         >
                           {log.action}
                         </span>
-                        <span className="text-[10px] font-mono text-[#71717a]">{log.category}</span>
+                        <span className="text-[11px] text-zinc-400">{log.category}</span>
                       </div>
                       <p className="text-xs font-mono text-white truncate mt-1">{log.domain}</p>
                     </div>
 
                     <div className="shrink-0 flex flex-col items-end gap-1">
-                      <span className="text-[10px] font-mono text-[#71717a]">
+                      <span className="text-[10px] font-mono text-zinc-400 whitespace-nowrap">
                         {log.latencyMs}ms •{' '}
                         {new Date(log.timestamp).toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit',
-                          second: '2-digit',
                         })}
                       </span>
                       {log.action === 'BLOCKED' ? (
@@ -455,7 +548,7 @@ export const MobileShieldApp: React.FC = () => {
                               Promise.all([refreshRules(), refreshData()])
                             )
                           }
-                          className="text-[9px] font-mono text-emerald-400 hover:underline cursor-pointer"
+                          className="text-[10px] font-medium text-emerald-400 hover:underline cursor-pointer"
                         >
                           + Allow
                         </button>
@@ -466,7 +559,7 @@ export const MobileShieldApp: React.FC = () => {
                               Promise.all([refreshRules(), refreshData()])
                             )
                           }
-                          className="text-[9px] font-mono text-red-400 hover:underline cursor-pointer"
+                          className="text-[10px] font-medium text-red-400 hover:underline cursor-pointer"
                         >
                           + Block
                         </button>
@@ -479,88 +572,125 @@ export const MobileShieldApp: React.FC = () => {
           </section>
         )}
 
-        {/* SECTION 2: REAL VERIFICATION SELF-TEST */}
-        {activeSection === 'VERIFY' && (
-          <section className="rounded-2xl p-4 bg-[#0c0c0f] border border-[#27272a] space-y-3">
-            <div>
-              <h3 className="text-xs font-bold font-mono text-white">
-                REAL NETWORK & SOCKET VERIFICATION
-              </h3>
-              <p className="text-[11px] text-[#a1a1aa] mt-1 leading-relaxed">
-                Tests real HTTPS <code className="text-amber-400">fetch()</code> connections from this
-                phone through the active Android VPN TUN. Turn VPN OFF vs ON to verify actual blocking.
-              </p>
-            </div>
+        {/* TAB 3: REAL VERIFICATION PROOF & ARCHITECTURE */}
+        {activeTab === 'VERIFY' && (
+          <div className="space-y-4">
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Live Network Blocking Proof</h3>
+                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                  Runs real HTTPS <code className="text-amber-300">fetch()</code> checks from your
+                  phone through Android VPN.
+                </p>
+              </div>
 
-            <button
-              onClick={runLiveProof}
-              disabled={verifying}
-              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <RefreshCw className={`w-4 h-4 ${verifying ? 'animate-spin' : ''}`} />
-              <span>{verifying ? 'Probing Real Network...' : 'Run Live Blocking Proof'}</span>
-            </button>
+              <button
+                onClick={runLiveProof}
+                disabled={verifying}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-black text-xs font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition-transform"
+              >
+                <RefreshCw className={`w-4 h-4 ${verifying ? 'animate-spin' : ''}`} />
+                <span>{verifying ? 'Testing Live Connections...' : 'Run Live Blocking Proof'}</span>
+              </button>
 
-            {verifyRows.length > 0 && (
-              <div className="space-y-2 pt-1">
-                {verifyRows.map((row) => (
-                  <div
-                    key={row.domain}
-                    className="p-3 rounded-xl bg-[#141417] border border-[#27272a] space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-mono font-bold text-white truncate">
-                        {row.domain}
-                      </span>
-                      {row.fetchResult === 'TESTING' ? (
-                        <span className="text-[10px] font-mono text-amber-400">TESTING...</span>
-                      ) : row.fetchResult === 'BLOCKED_AT_SOCKET' ? (
-                        <span className="text-[10px] font-mono font-bold text-red-400 flex items-center gap-1 shrink-0">
-                          <XCircle className="w-3.5 h-3.5" />
-                          SINKHOLED
+              {verifyRows.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  {verifyRows.map((row) => (
+                    <div
+                      key={row.domain}
+                      className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-semibold text-white truncate">
+                          {row.domain}
                         </span>
-                      ) : (
-                        <span className="text-[10px] font-mono font-bold text-emerald-400 flex items-center gap-1 shrink-0">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          REACHABLE
-                        </span>
-                      )}
+                        {row.fetchResult === 'TESTING' ? (
+                          <span className="text-[10px] font-mono text-amber-400 shrink-0">TESTING</span>
+                        ) : row.fetchResult === 'BLOCKED_AT_SOCKET' ? (
+                          <span className="text-[10px] font-mono font-bold text-red-400 flex items-center gap-1 shrink-0">
+                            <XCircle className="w-3.5 h-3.5" />
+                            BLOCKED
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-mono font-bold text-emerald-400 flex items-center gap-1 shrink-0">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            ALLOWED
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-zinc-400">
+                        {row.role} •{' '}
+                        {row.probe ? `${row.probe.resolvedIp} (${row.probe.latencyMs}ms)` : '...'}
+                      </p>
                     </div>
-                    <p className="text-[10px] font-mono text-[#71717a]">
-                      {row.role} •{' '}
-                      {row.probe ? `${row.probe.resolvedIp} (${row.probe.latencyMs}ms)` : '...'}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
 
-            <div className="p-3 rounded-xl bg-[#141417] border border-amber-500/20 text-[11px] text-[#a1a1aa] space-y-1.5">
-              <div className="font-mono font-bold text-amber-400 flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5" />
-                <span>External Browser Test (Independent Proof)</span>
+              <div className="p-3.5 rounded-xl bg-amber-500/[0.07] border border-amber-500/20 text-xs text-zinc-300 space-y-1.5">
+                <div className="font-semibold text-amber-300 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Independent Browser Test</span>
+                </div>
+                <p className="text-[11px] leading-relaxed">
+                  Open Chrome on your phone and test <strong className="text-white">adblock-tester.com</strong> or{' '}
+                  <strong className="text-white">1.1.1.1/help</strong>. Keep Chrome Settings &rarr; Privacy &rarr;
+                  Use secure DNS set to <strong className="text-white">Off</strong>.
+                </p>
               </div>
-              <p>
-                Open Chrome on this phone and visit{' '}
-                <strong className="text-white">d3ward.github.io/toolz/</strong> or{' '}
-                <strong className="text-white">adblock-tester.com</strong> while FUF VPN is ON.
-              </p>
-              <p className="text-[10px] text-[#71717a]">
-                Tip: If Chrome uses its own built-in DoH ("Use secure DNS"), set Chrome Settings &gt;
-                Privacy &amp; Security &gt; Use secure DNS to <strong>Off</strong> so Chrome uses the
-                device VPN DNS.
-              </p>
-            </div>
-          </section>
+            </section>
+
+            {/* Architecture Summary */}
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-2.5 text-xs text-zinc-300">
+              <h3 className="text-sm font-semibold text-white">How FUF Protects This Device</h3>
+              <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.05]">
+                <strong className="text-white block mb-0.5">1. Local Split-Tunnel VpnService</strong>
+                Only DNS lookups route to <code className="text-amber-300">10.111.0.1</code> /{' '}
+                <code className="text-amber-300">fd66:7566::1</code>; normal video &amp; web data
+                stays fast on Wi-Fi/5G.
+              </div>
+              <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.05]">
+                <strong className="text-white block mb-0.5">2. Instant 0.0.0.0 Sinkhole</strong>
+                Trackers across {stats.blocklistRuleCount.toLocaleString()} rules + cloaked prefixes
+                resolve to <code className="text-red-300">0.0.0.0</code> locally before packets leave.
+              </div>
+              <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.05]">
+                <strong className="text-white block mb-0.5">3. Banking Safe-List &amp; Encrypted DoH</strong>
+                Banks/UPI pass straight through; clean domains use TLS DNS-over-HTTPS so ISPs cannot snooze DNS.
+              </div>
+            </section>
+          </div>
         )}
 
-        {/* SECTION 3: CUSTOM RULES & UPSTREAM DNS */}
-        {activeSection === 'RULES' && (
-          <section className="rounded-2xl p-4 bg-[#0c0c0f] border border-[#27272a] space-y-4">
-            <div>
-              <h3 className="text-xs font-bold font-mono text-white mb-2">
-                ENCRYPTED UPSTREAM DNS RESOLVER
-              </h3>
+        {/* TAB 4: RULES, FEEDS & UPSTREAM DNS */}
+        {activeTab === 'RULES' && (
+          <div className="space-y-4">
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Live Threat Feed Sync</h3>
+                  <p className="text-[11px] text-zinc-400">
+                    {stats.blocklistRuleCount.toLocaleString()} verified rules active
+                  </p>
+                </div>
+                <button
+                  onClick={handleSyncThreatFeed}
+                  disabled={syncingFeed}
+                  className="px-3.5 py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingFeed ? 'animate-spin' : ''}`} />
+                  <span>{syncingFeed ? 'Syncing...' : 'Update Rules'}</span>
+                </button>
+              </div>
+              {syncStatus && (
+                <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-[11px] font-mono text-cyan-300">
+                  {syncStatus}
+                </div>
+              )}
+            </section>
+
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <h3 className="text-sm font-semibold text-white">Encrypted DNS Resolver</h3>
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'cloudflare_doh', label: 'Cloudflare DoH (1.1.1.1)' },
@@ -571,86 +701,55 @@ export const MobileShieldApp: React.FC = () => {
                   <button
                     key={opt.id}
                     onClick={() => handleUpstreamChange(opt.id as any)}
-                    className={`p-2.5 rounded-xl text-[11px] font-mono font-bold border text-left cursor-pointer ${
+                    className={`p-3 rounded-xl text-xs font-medium border text-left cursor-pointer transition-colors ${
                       stats.upstreamMode === opt.id
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                        : 'bg-[#141417] text-[#a1a1aa] border-[#27272a]'
+                        ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                        : 'bg-white/[0.03] text-zinc-400 border-white/[0.07]'
                     }`}
                   >
                     {opt.label}
                   </button>
                 ))}
               </div>
-            </div>
+            </section>
 
-            <div className="pt-3 border-t border-[#27272a] space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-bold font-mono text-white">LIVE THREAT FEED SYNC</h3>
-                <button
-                  onClick={async () => {
-                    setSyncingFeed(true);
-                    setSyncStatus(null);
-                    const res = await NativeVpnBridge.syncThreatFeed();
-                    setSyncingFeed(false);
-                    if (res?.success) {
-                      setSyncStatus(`Synced ${res.downloadedRules.toLocaleString()} rules -> ${res.totalRules.toLocaleString()} total active`);
-                      refreshData();
-                      refreshRules();
-                    } else {
-                      setSyncStatus(res?.error || 'Sync failed (check internet connection)');
-                    }
-                  }}
-                  disabled={syncingFeed}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[11px] font-mono font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingFeed ? 'animate-spin' : ''}`} />
-                  <span>{syncingFeed ? 'Syncing...' : 'Update Rules Now'}</span>
-                </button>
-              </div>
-              {syncStatus && (
-                <div className="p-2 rounded-lg bg-[#141417] border border-[#27272a] text-[10px] font-mono text-cyan-300">
-                  {syncStatus}
-                </div>
-              )}
-            </div>
-
-            <div className="pt-3 border-t border-[#27272a] space-y-2.5">
-              <h3 className="text-xs font-bold font-mono text-white">CUSTOM DOMAIN FIREWALL RULES</h3>
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <h3 className="text-sm font-semibold text-white">Custom Domain Rules</h3>
               <input
                 type="text"
                 value={customDomain}
                 onChange={(e) => setCustomDomain(e.target.value)}
                 placeholder="e.g. ads.example.com"
-                className="w-full px-3 py-2 rounded-xl bg-[#141417] border border-[#27272a] text-xs font-mono text-white focus:outline-none focus:border-amber-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0d] border border-white/10 text-xs font-mono text-white focus:outline-none focus:border-amber-400"
               />
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => handleAddRule('block')}
-                  className="py-2 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 text-xs font-mono font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  className="py-2.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Block Domain</span>
                 </button>
                 <button
                   onClick={() => handleAddRule('allow')}
-                  className="py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  className="py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Whitelist Domain</span>
+                  <span>Whitelist</span>
                 </button>
               </div>
 
               {(customRules.blocked.length > 0 || customRules.allowed.length > 0) && (
-                <div className="space-y-1.5 pt-2">
+                <div className="space-y-1.5 pt-1">
                   {customRules.blocked.map((d) => (
                     <div
                       key={`b-${d}`}
-                      className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#141417] border border-red-500/20 text-xs font-mono"
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.03] border border-red-500/25 text-xs font-mono"
                     >
-                      <span className="text-red-300">BLOCK: {d}</span>
+                      <span className="text-red-300 truncate">BLOCK: {d}</span>
                       <button
                         onClick={() => handleRemoveRule(d)}
-                        className="text-[10px] text-[#a1a1aa] hover:text-white cursor-pointer"
+                        className="text-[11px] text-zinc-400 hover:text-white cursor-pointer shrink-0 ml-2"
                       >
                         Remove
                       </button>
@@ -659,12 +758,12 @@ export const MobileShieldApp: React.FC = () => {
                   {customRules.allowed.map((d) => (
                     <div
                       key={`a-${d}`}
-                      className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#141417] border border-emerald-500/20 text-xs font-mono"
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.03] border border-emerald-500/25 text-xs font-mono"
                     >
-                      <span className="text-emerald-300">ALLOW: {d}</span>
+                      <span className="text-emerald-300 truncate">ALLOW: {d}</span>
                       <button
                         onClick={() => handleRemoveRule(d)}
-                        className="text-[10px] text-[#a1a1aa] hover:text-white cursor-pointer"
+                        className="text-[11px] text-zinc-400 hover:text-white cursor-pointer shrink-0 ml-2"
                       >
                         Remove
                       </button>
@@ -672,38 +771,40 @@ export const MobileShieldApp: React.FC = () => {
                   ))}
                 </div>
               )}
-            </div>
-          </section>
-        )}
-
-        {/* SECTION 4: HONEST ARCHITECTURE EXPLANATION */}
-        {activeSection === 'ARCH' && (
-          <section className="rounded-2xl p-4 bg-[#0c0c0f] border border-[#27272a] space-y-3 text-xs text-[#a1a1aa] leading-relaxed">
-            <h3 className="text-xs font-bold font-mono text-white">
-              HOW FUF ACTUALLY BLOCKS TRACKERS ON ANDROID
-            </h3>
-            <div className="p-3 rounded-xl bg-[#141417] border border-[#27272a]">
-              <strong className="text-white block mb-1">1. Local Split-Tunnel VpnService (No Root)</strong>
-              Android routes DNS queries (UDP port 53) to our on-device TUN virtual interface
-              (<code className="text-amber-400">10.111.0.1</code> / <code className="text-amber-400">fd66:7566::1</code>).
-              Normal HTTPS web &amp; video streams stay directly on Wi-Fi/5G so speed and battery life are unaffected.
-            </div>
-            <div className="p-3 rounded-xl bg-[#141417] border border-[#27272a]">
-              <strong className="text-white block mb-1">2. Sub-Millisecond Local Sinkhole</strong>
-              Each DNS question is matched against {stats.blocklistRuleCount.toLocaleString()} curated
-              ad/analytics/attribution SDK domains (OISD + Peter Lowe + WTDetect mobile trackers).
-              Matched domains immediately receive <code className="text-red-400">0.0.0.0</code> / <code className="text-red-400">::</code> locally,
-              stopping the tracker before a single TCP/HTTP packet leaves the device.
-            </div>
-            <div className="p-3 rounded-xl bg-[#141417] border border-[#27272a]">
-              <strong className="text-white block mb-1">3. Zone A Financial Safe-Pass &amp; Encrypted DoH</strong>
-              Banking, UPI, and government domains bypass filtering automatically. Clean queries are
-              forwarded over TLS-encrypted DNS-over-HTTPS (RFC 8484) via <code className="text-emerald-400">VpnService.protect()</code> sockets
-              with protected-UDP fallback for reliable 24/7 mobility.
-            </div>
-          </section>
+            </section>
+          </div>
         )}
       </main>
+
+      {/* Fixed Bottom Native Glassmorphic Dock */}
+      <nav className="fixed bottom-3 left-3 right-3 z-40 max-w-lg mx-auto">
+        <div className="fuf-mobile-dock rounded-2xl p-1.5 grid grid-cols-4 gap-1">
+          {[
+            { id: 'SHIELD' as MobileTab, label: 'Shield', icon: Shield },
+            { id: 'LOGS' as MobileTab, label: 'Logs', icon: Activity },
+            { id: 'VERIFY' as MobileTab, label: 'Verify', icon: FlaskConical },
+            { id: 'RULES' as MobileTab, label: 'Rules', icon: Sliders },
+          ].map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                  isActive
+                    ? stats.active
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-semibold'
+                      : 'bg-amber-500/20 text-amber-300 border border-amber-400/30 font-semibold'
+                    : 'text-zinc-400 hover:text-white border border-transparent'
+                }`}
+              >
+                <tab.icon className="w-4 h-4" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 };

@@ -102,3 +102,58 @@
   background: #9C6644;
 }
 
+/* Native Mobile UI Scope: overrides global Bungee display font for crisp Apple/Linear legibility */
+.fuf-mobile-shell,
+.fuf-mobile-shell h1,
+.fuf-mobile-shell h2,
+.fuf-mobile-shell h3,
+.fuf-mobile-shell h4,
+.fuf-mobile-shell p,
+.fuf-mobile-shell span,
+.fuf-mobile-shell a,
+.fuf-mobile-shell button,
+.fuf-mobile-shell input,
+.fuf-mobile-shell div {
+  font-family: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+  letter-spacing: -0.01em;
+}
+
+.fuf-mobile-shell .font-display {
+  font-family: 'Inter Tight', 'Inter', -apple-system, sans-serif !important;
+  letter-spacing: -0.03em;
+}
+
+.fuf-mobile-shell .font-mono,
+.fuf-mobile-shell code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.fuf-mobile-card {
+  background: linear-gradient(180deg, rgba(20, 21, 27, 0.94) 0%, rgba(12, 13, 17, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.fuf-mobile-dock {
+  background: rgba(11, 12, 16, 0.92);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+@keyframes fufHaloRotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.fuf-halo-spin {
+  animation: fufHaloRotate 10s linear infinite;
+}
+
