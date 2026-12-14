@@ -62,6 +62,7 @@ declare global {
           removeCustomRule: (opts: { domain: string }) => Promise<{ success: boolean; totalRules: number }>;
           getCustomRules: () => Promise<CustomRulesResult>;
           probeDomain: (opts: { domain: string }) => Promise<DomainProbeResult>;
+          syncThreatFeed?: () => Promise<{ success: boolean; totalRules: number; downloadedRules: number; source: string; error?: string }>;
         };
       };
     };
@@ -221,6 +222,23 @@ export class NativeVpnBridge {
       const plugin = window.Capacitor?.Plugins?.FufVpn;
       if (!plugin || !plugin.probeDomain) return null;
       return await plugin.probeDomain({ domain });
+    } catch {
+      return null;
+    }
+  }
+
+  public static async syncThreatFeed(): Promise<{
+    success: boolean;
+    totalRules: number;
+    downloadedRules: number;
+    source: string;
+    error?: string;
+  } | null> {
+    if (!this.isNativeAndroid()) return null;
+    try {
+      const plugin = window.Capacitor?.Plugins?.FufVpn;
+      if (!plugin || !plugin.syncThreatFeed) return null;
+      return await plugin.syncThreatFeed();
     } catch {
       return null;
     }

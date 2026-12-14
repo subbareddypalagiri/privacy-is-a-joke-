@@ -5,8 +5,14 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,6 +32,19 @@ public class TrackerBlocklist {
     private static final String PREFS_NAME = "fuf_vpn_rules";
     private static final String KEY_CUSTOM_BLOCK = "custom_block";
     private static final String KEY_CUSTOM_ALLOW = "custom_allow";
+    private static final String DYNAMIC_FEED_FILE = "dynamic_blocklist.txt";
+
+    // Strict non-false-positive prefixes for first-party cloaked telemetry subdomains
+    private static final List<String> CLOAKED_TRACKER_PREFIXES = Arrays.asList(
+            "pixel.", "adservice.", "adsdk.", "adreq.", "adlog.",
+            "app-measurement.", "clickstream.", "telemetry.", "adtrack."
+    );
+
+    // OEM & telemetry hosts to supplement bundled blocklist even if offline
+    private static final List<String> SUPPLEMENTAL_MOBILE_TRACKERS = Arrays.asList(
+            "adsdk.vivo.com", "adreq.vivo.com", "adlog.vivo.com", "st-sdk.vivo.com",
+            "use-application-dns.net", "mask.icloud.com", "mask-h2.icloud.com"
+    );
 
     public enum Decision {
         BANK_SAFE,
@@ -68,14 +87,19 @@ public class TrackerBlocklist {
     )));
 
     private volatile Set<String> baseBlocklist = Collections.emptySet();
+    private volatile Set<String> dynamicFeedRules = Collections.emptySet();
+    private volatile int cachedCombinedCount = 0;
     private final Set<String> customBlock = ConcurrentHashMap.newKeySet();
     private final Set<String> customAllow = ConcurrentHashMap.newKeySet();
     private final SharedPreferences prefs;
+    private final Context appContext;
 
     public TrackerBlocklist(Context context) {
-        this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.appContext = context.getApplicationContext();
+        this.prefs = this.appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         loadCustomRules();
-        loadAssetBlocklist(context.getApplicationContext());
+        loadAssetBlocklist(this.appContext);
+        loadDynamicBlocklistFromDisk();
     }
 
     private void loadCustomRules() {
@@ -126,11 +150,130 @@ public class TrackerBlocklist {
                     "hotjar.com", "clarity.ms", "mixpanel.com", "amplitude.com"
             ));
         }
+        loaded.addAll(SUPPLEMENTAL_MOBILE_TRACKERS);
         this.baseBlocklist = Collections.unmodifiableSet(loaded);
+        recomputeRuleCount();
+    }
+
+    private void recomputeRuleCount() {
+        int extra = 0;
+        for (String d : dynamicFeedRules) {
+            if (!baseBlocklist.contains(d)) {
+                extra++;
+            }
+        }
+        this.cachedCombinedCount = this.baseBlocklist.size() + extra;
+    }
+
+    private void loadDynamicBlocklistFromDisk() {
+        File file = new File(appContext.getFilesDir(), DYNAMIC_FEED_FILE);
+        if (!file.exists()) return;
+        Set<String> dynamic = new HashSet<>();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String d = normalize(line);
+                if (!d.isEmpty() && !d.startsWith("#") && findSuffixMatch(d, ZONE_A_SAFE_DOMAINS) == null) {
+                    dynamic.add(d);
+                }
+            }
+            if (!dynamic.isEmpty()) {
+                this.dynamicFeedRules = Collections.unmodifiableSet(dynamic);
+                recomputeRuleCount();
+                Log.i(TAG, "Loaded " + dynamic.size() + " dynamic synced tracker domains from disk");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Dynamic feed cache read skipped: " + e.getMessage());
+        }
+    }
+
+    public static class SyncResult {
+        public final boolean success;
+        public final int totalRules;
+        public final int downloadedRules;
+        public final String source;
+        public final String error;
+
+        public SyncResult(boolean success, int totalRules, int downloadedRules, String source, String error) {
+            this.success = success;
+            this.totalRules = totalRules;
+            this.downloadedRules = downloadedRules;
+            this.source = source;
+            this.error = error;
+        }
+    }
+
+    /**
+     * Fetches verified public tracker blocklists over HTTPS and atomically updates active rules,
+     * preserving Zone-A Banking & Critical Service protections.
+     */
+    public SyncResult syncFromRemoteFeeds() {
+        Set<String> fetched = new HashSet<>(5000);
+        String sourceLabel = "Peter Lowe + StevenBlack Threat Mesh";
+        try {
+            fetchPlainDomains("https://pgl.yoyo.org/adservers/serverlist.php?hostformat=plain&showintro=0&mimetype=plaintext", fetched, false);
+        } catch (Exception e) {
+            Log.w(TAG, "Primary feed fetch warning: " + e.getMessage());
+        }
+        try {
+            fetchPlainDomains("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", fetched, true);
+        } catch (Exception e) {
+            Log.w(TAG, "Secondary feed fetch warning: " + e.getMessage());
+        }
+
+        if (fetched.size() < 200) {
+            return new SyncResult(false, getTotalRuleCount(), fetched.size(), sourceLabel,
+                    "Could not reach threat feed servers (offline or insufficient rules: " + fetched.size() + ")");
+        }
+
+        try {
+            File file = new File(appContext.getFilesDir(), DYNAMIC_FEED_FILE);
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file, false), StandardCharsets.UTF_8)) {
+                for (String d : fetched) {
+                    writer.write(d);
+                    writer.write('\n');
+                }
+            }
+            this.dynamicFeedRules = Collections.unmodifiableSet(fetched);
+            recomputeRuleCount();
+            return new SyncResult(true, getTotalRuleCount(), fetched.size(), sourceLabel, null);
+        } catch (Exception e) {
+            return new SyncResult(false, getTotalRuleCount(), fetched.size(), sourceLabel,
+                    "Failed writing feed cache: " + e.getMessage());
+        }
+    }
+
+    private void fetchPlainDomains(String feedUrl, Set<String> out, boolean hostsFormat) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(feedUrl).openConnection();
+        conn.setConnectTimeout(6000);
+        conn.setReadTimeout(8000);
+        conn.setRequestProperty("User-Agent", "FUF-Sovereign-Shield/1.0");
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+                String candidate = trimmed;
+                if (hostsFormat) {
+                    int hashIdx = trimmed.indexOf('#');
+                    if (hashIdx >= 0) trimmed = trimmed.substring(0, hashIdx).trim();
+                    String[] parts = trimmed.split("\\s+");
+                    if (parts.length < 2) continue;
+                    if (!"0.0.0.0".equals(parts[0]) && !"127.0.0.1".equals(parts[0])) continue;
+                    candidate = parts[1];
+                }
+                String clean = normalize(candidate);
+                if (clean.isEmpty() || !clean.contains(".") || "localhost".equals(clean)) continue;
+                if (findSuffixMatch(clean, ZONE_A_SAFE_DOMAINS) != null) continue;
+                out.add(clean);
+            }
+        } finally {
+            conn.disconnect();
+        }
     }
 
     public int getTotalRuleCount() {
-        return baseBlocklist.size() + customBlock.size();
+        return cachedCombinedCount + customBlock.size();
     }
 
     public void addCustomBlock(String domain) {
@@ -196,10 +339,22 @@ public class TrackerBlocklist {
             return new Evaluation(Decision.BANK_SAFE, bankMatch, "Zone A Banking/Govt Safe");
         }
 
-        // 4. Verified AdTech, Telemetry & Fingerprinting Blocklist
+        // 4. Verified AdTech, Telemetry & Fingerprinting Blocklist (bundled + live synced feeds)
         String blockMatch = findSuffixMatch(domain, baseBlocklist);
         if (blockMatch != null) {
             return new Evaluation(Decision.BLOCKED, blockMatch, categorizeTracker(blockMatch));
+        }
+
+        String dynamicMatch = findSuffixMatch(domain, dynamicFeedRules);
+        if (dynamicMatch != null) {
+            return new Evaluation(Decision.BLOCKED, dynamicMatch, categorizeTracker(dynamicMatch));
+        }
+
+        // 5. Strict Cloaked First-Party Tracker Subdomain Heuristic (zero banking risk since Zone A ran above)
+        for (String prefix : CLOAKED_TRACKER_PREFIXES) {
+            if (domain.startsWith(prefix)) {
+                return new Evaluation(Decision.BLOCKED, prefix + "*", "Cloaked Telemetry Prefix");
+            }
         }
 
         return new Evaluation(Decision.ALLOWED, "", "Organic Traffic");

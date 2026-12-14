@@ -76,8 +76,8 @@ public class FufVpnService extends VpnService {
     private static final ConcurrentLinkedDeque<LogEntry> recentLogs = new ConcurrentLinkedDeque<>();
     private static final int MAX_LOG_ENTRIES = 120;
 
-    private static final int CACHE_MAX_SIZE = 1024;
-    private static final long CACHE_TTL_MS = 120_000L;
+    private static final int CACHE_MAX_SIZE = 4096;
+    private static final long CACHE_TTL_MS = 300_000L;
     private static final Map<String, CacheItem> dnsCache = Collections.synchronizedMap(
             new LinkedHashMap<String, CacheItem>(CACHE_MAX_SIZE, 0.75f, true) {
                 @Override
@@ -174,6 +174,20 @@ public class FufVpnService extends VpnService {
 
     public static void clearLogs() {
         recentLogs.clear();
+    }
+
+    public static void clearDnsCache() {
+        dnsCache.clear();
+    }
+
+    public static void setDesiredActive(Context context, boolean desired) {
+        context.getApplicationContext().getSharedPreferences(PREFS_STATS, Context.MODE_PRIVATE)
+                .edit().putBoolean("vpnDesiredActive", desired).apply();
+    }
+
+    public static boolean isDesiredActive(Context context) {
+        return context.getApplicationContext().getSharedPreferences(PREFS_STATS, Context.MODE_PRIVATE)
+                .getBoolean("vpnDesiredActive", false);
     }
 
     public static void setUpstreamMode(Context context, String mode) {
@@ -329,6 +343,7 @@ public class FufVpnService extends VpnService {
             isRunning = true;
             lastError = null;
             startedAtMs = System.currentTimeMillis();
+            setDesiredActive(this, true);
             queryExecutor = Executors.newFixedThreadPool(8);
 
             tunReaderThread = new Thread(this::runPacketLoop, "FufVpnTunLoop");

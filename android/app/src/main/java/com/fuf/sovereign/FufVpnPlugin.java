@@ -93,6 +93,7 @@ public class FufVpnPlugin extends Plugin {
     @PluginMethod
     public void stopVpn(PluginCall call) {
         Context context = getContext();
+        FufVpnService.setDesiredActive(context, false);
         Intent intent = new Intent(context, FufVpnService.class);
         intent.setAction(FufVpnService.ACTION_STOP);
         context.startService(intent);
@@ -160,6 +161,7 @@ public class FufVpnPlugin extends Plugin {
         } else {
             bl.addCustomBlock(domain);
         }
+        FufVpnService.clearDnsCache();
         JSObject ret = new JSObject();
         ret.put("success", true);
         ret.put("totalRules", bl.getTotalRuleCount());
@@ -171,10 +173,31 @@ public class FufVpnPlugin extends Plugin {
         String domain = call.getString("domain", "");
         TrackerBlocklist bl = FufVpnService.getBlocklist(getContext());
         bl.removeCustomRule(domain);
+        FufVpnService.clearDnsCache();
         JSObject ret = new JSObject();
         ret.put("success", true);
         ret.put("totalRules", bl.getTotalRuleCount());
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void syncThreatFeed(PluginCall call) {
+        new Thread(() -> {
+            TrackerBlocklist bl = FufVpnService.getBlocklist(getContext());
+            TrackerBlocklist.SyncResult sr = bl.syncFromRemoteFeeds();
+            if (sr.success) {
+                FufVpnService.clearDnsCache();
+            }
+            JSObject ret = new JSObject();
+            ret.put("success", sr.success);
+            ret.put("totalRules", sr.totalRules);
+            ret.put("downloadedRules", sr.downloadedRules);
+            ret.put("source", sr.source);
+            if (sr.error != null) {
+                ret.put("error", sr.error);
+            }
+            call.resolve(ret);
+        }, "FufFeedSync").start();
     }
 
     @PluginMethod

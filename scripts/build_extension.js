@@ -33,6 +33,7 @@ async function runBuild() {
   console.log('🛡️ Step 2: Building Standalone Injection Kernel (IIFE, No Imports)...');
   await build({
     configFile: false,
+    publicDir: false,
     build: {
       outDir: resolve(__dirname, '../dist/content_scripts'),
       emptyOutDir: false,
@@ -53,6 +54,7 @@ async function runBuild() {
   console.log('🌉 Step 3: Building Content Bridge (IIFE, No Imports)...');
   await build({
     configFile: false,
+    publicDir: false,
     build: {
       outDir: resolve(__dirname, '../dist/content_scripts'),
       emptyOutDir: false,
@@ -73,6 +75,7 @@ async function runBuild() {
   console.log('⚙️ Step 4: Building Background Service Worker...');
   await build({
     configFile: false,
+    publicDir: false,
     build: {
       outDir: resolve(__dirname, '../dist'),
       emptyOutDir: false,
@@ -93,6 +96,7 @@ async function runBuild() {
   console.log('⚡ Step 5: Building Standalone Node Daemon Server...');
   await build({
     configFile: false,
+    publicDir: false,
     build: {
       outDir: resolve(__dirname, '../dist'),
       emptyOutDir: false,

@@ -65,6 +65,8 @@ export const MobileShieldApp: React.FC = () => {
   });
   const [verifyRows, setVerifyRows] = useState<LiveVerifyRow[]>([]);
   const [verifying, setVerifying] = useState(false);
+  const [syncingFeed, setSyncingFeed] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<'LIVE' | 'VERIFY' | 'RULES' | 'ARCH'>('LIVE');
 
   const refreshData = useCallback(async () => {
@@ -448,14 +450,22 @@ export const MobileShieldApp: React.FC = () => {
                       </span>
                       {log.action === 'BLOCKED' ? (
                         <button
-                          onClick={() => NativeVpnBridge.addCustomRule(log.domain, 'allow').then(refreshRules)}
+                          onClick={() =>
+                            NativeVpnBridge.addCustomRule(log.domain, 'allow').then(() =>
+                              Promise.all([refreshRules(), refreshData()])
+                            )
+                          }
                           className="text-[9px] font-mono text-emerald-400 hover:underline cursor-pointer"
                         >
                           + Allow
                         </button>
                       ) : log.action !== 'BANK_SAFE' ? (
                         <button
-                          onClick={() => NativeVpnBridge.addCustomRule(log.domain, 'block').then(refreshRules)}
+                          onClick={() =>
+                            NativeVpnBridge.addCustomRule(log.domain, 'block').then(() =>
+                              Promise.all([refreshRules(), refreshData()])
+                            )
+                          }
                           className="text-[9px] font-mono text-red-400 hover:underline cursor-pointer"
                         >
                           + Block
@@ -571,6 +581,37 @@ export const MobileShieldApp: React.FC = () => {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="pt-3 border-t border-[#27272a] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold font-mono text-white">LIVE THREAT FEED SYNC</h3>
+                <button
+                  onClick={async () => {
+                    setSyncingFeed(true);
+                    setSyncStatus(null);
+                    const res = await NativeVpnBridge.syncThreatFeed();
+                    setSyncingFeed(false);
+                    if (res?.success) {
+                      setSyncStatus(`Synced ${res.downloadedRules.toLocaleString()} rules -> ${res.totalRules.toLocaleString()} total active`);
+                      refreshData();
+                      refreshRules();
+                    } else {
+                      setSyncStatus(res?.error || 'Sync failed (check internet connection)');
+                    }
+                  }}
+                  disabled={syncingFeed}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[11px] font-mono font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingFeed ? 'animate-spin' : ''}`} />
+                  <span>{syncingFeed ? 'Syncing...' : 'Update Rules Now'}</span>
+                </button>
+              </div>
+              {syncStatus && (
+                <div className="p-2 rounded-lg bg-[#141417] border border-[#27272a] text-[10px] font-mono text-cyan-300">
+                  {syncStatus}
+                </div>
+              )}
             </div>
 
             <div className="pt-3 border-t border-[#27272a] space-y-2.5">
