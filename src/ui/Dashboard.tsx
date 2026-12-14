@@ -36,6 +36,7 @@ interface DaemonStats {
   entropyPercentage: number;
   activePersona: string;
   fastestUpstream: string;
+  lastError?: string | null;
   recentSecurityEvents: any[];
 }
 
@@ -54,8 +55,10 @@ export const Dashboard: React.FC = () => {
     entropyPercentage: 0,
     activePersona: 'Offline (Connect Daemon)',
     fastestUpstream: 'Not Connected',
+    lastError: null,
     recentSecurityEvents: [],
   });
+  const [daemonConnected, setDaemonConnected] = useState(false);
   const [shieldActive, setShieldActive] = useState(false);
   const [pulsing, setPulsing] = useState(false);
   const [daemonError, setDaemonError] = useState<string | null>(null);
@@ -68,11 +71,13 @@ export const Dashboard: React.FC = () => {
         const res = await fetch('http://127.0.0.1:5354/api/stats');
         if (res.ok) {
           const data = await res.json();
+          setDaemonConnected(true);
           setStats(data);
           setShieldActive(Boolean(data.running));
-          setDaemonError(null);
+          setDaemonError(data.lastError || null);
         }
       } catch {
+        setDaemonConnected(false);
         setStats((prev) => ({ ...prev, running: false, fastestUpstream: 'Daemon Offline (:5354)' }));
         setShieldActive(false);
       }
@@ -93,19 +98,21 @@ export const Dashboard: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: nextState }),
       });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.error || `HTTP ${res.status}`);
       }
-      const data = await res.json();
+      setDaemonConnected(true);
       setShieldActive(Boolean(data.running));
-    } catch {
+    } catch (err: any) {
       setShieldActive(false);
       const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-      setDaemonError(
-        isHttps
-          ? 'Local PC Daemon (:5354) unreachable from HTTPS or not started. Run FUF-ULTRA-LAUNCHER.bat as Administrator to open http://localhost:5173/dashboard.html.'
-          : 'Local Windows DNS Daemon (127.0.0.1:5354) is offline. Run FUF-ULTRA-LAUNCHER.bat as Administrator first.'
-      );
+      const detail = err?.message && !String(err.message).includes('Failed to fetch')
+        ? err.message
+        : isHttps
+          ? 'Website browser cannot start PC DNS directly. Launch the Desktop App (FUF.exe) or run FUF-ULTRA-LAUNCHER.bat as Administrator on your laptop.'
+          : 'Local Windows DNS Daemon (127.0.0.1:5354) is not running. Launch FUF Desktop App or run FUF-ULTRA-LAUNCHER.bat as Administrator.';
+      setDaemonError(detail);
     }
   };
 
@@ -272,11 +279,13 @@ export const Dashboard: React.FC = () => {
           </div>
         </section>
  
-        {/* Honest Local Daemon Connection Notice when offline */}
+        {/* Honest Local Daemon Connection Notice when offline or in standby */}
         {!stats.running && (
           <div className="rounded-2xl p-4 bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs font-mono">
             <span className="text-amber-300">
-              Local Windows DNS Daemon (127.0.0.1:5354) is not running. Run <code className="text-white">FUF-ULTRA-LAUNCHER.bat</code> (or <code className="text-white">bun run scripts/run_daemon.js</code>) as Administrator.
+              {daemonConnected
+                ? 'PC Control API (:5354) is connected in Standby — click the Shield Switch below to start Port 53 protection.'
+                : 'Laptop App Required for Whole-PC Blocking: A browser website cannot bind Port 53 on its own. Start the Desktop App (FUF) or run FUF-ULTRA-LAUNCHER.bat as Administrator.'}
             </span>
             <span className="text-[10px] text-[#a1a1aa] shrink-0">0 simulated metrics shown</span>
           </div>
@@ -319,7 +328,11 @@ export const Dashboard: React.FC = () => {
                   : 'bg-zinc-800/80 text-zinc-400 border-zinc-700'
               }`}>
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                {stats.running ? 'Local DNS Engine Active' : 'Daemon Standby (Offline)'}
+                {stats.running
+                  ? 'Local DNS Engine Active'
+                  : daemonConnected
+                    ? 'Engine Ready (Click to Start)'
+                    : 'Laptop App / Daemon Offline'}
               </span>
               {daemonError && (
                 <div className="max-w-xs mx-auto p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] font-mono text-red-300 leading-relaxed">

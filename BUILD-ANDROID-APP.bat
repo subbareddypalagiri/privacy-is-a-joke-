@@ -14,8 +14,24 @@ echo   Includes: 1-Tap On-Device VpnService Loopback & 45-Vector Shield
 echo ======================================================================
 echo.
 
+echo [*] Detecting JS Runtime & Java JDK...
+set "BUN_EXE="
+where bun >nul 2>&1
+if %errorlevel% equ 0 (
+    set "BUN_EXE=bun"
+) else if exist "%USERPROFILE%\.bun\bin\bun.exe" (
+    set "BUN_EXE=%USERPROFILE%\.bun\bin\bun.exe"
+)
+if "%JAVA_HOME%"=="" if exist "%USERPROFILE%\.jdks\jdk-21.0.13.1+2" set "JAVA_HOME=%USERPROFILE%\.jdks\jdk-21.0.13.1+2"
+if "%JAVA_HOME%"=="" if exist "%USERPROFILE%\.jdks\jdk-17.0.12+7" set "JAVA_HOME=%USERPROFILE%\.jdks\jdk-17.0.12+7"
+if "%ANDROID_HOME%"=="" if exist "%LOCALAPPDATA%\Android\Sdk" set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
+
 echo [*] Step 1: Compiling Cyberpunk Dashboard & Defense Assets...
-call npm run build
+if not "%BUN_EXE%"=="" (
+    call "%BUN_EXE%" run build
+) else (
+    call npm run build
+)
 if %errorlevel% neq 0 (
     echo [ERROR] Web asset compilation failed!
     pause
@@ -24,11 +40,19 @@ if %errorlevel% neq 0 (
 
 echo.
 echo [*] Step 2: Syncing Mobile Assets into Native Android Project...
-call npx cap sync android
+if not "%BUN_EXE%"=="" (
+    call "%BUN_EXE%" run cap sync android
+) else (
+    call npx cap sync android
+)
 if %errorlevel% neq 0 (
     echo [ERROR] Capacitor Android sync failed!
     pause
     exit /b %errorlevel%
+)
+
+if exist "android\app\src\main\assets\public\downloads" (
+    rmdir /s /q "android\app\src\main\assets\public\downloads"
 )
 
 echo.

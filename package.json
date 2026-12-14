@@ -26,10 +26,13 @@
     "directories": {
       "output": "dist_installer"
     },
+    "asar": false,
     "files": [
       "dist/**/*",
+      "!dist/downloads/**",
       "electron/**/*",
       "public/**/*",
+      "!public/downloads/**",
       "package.json"
     ],
     "win": {

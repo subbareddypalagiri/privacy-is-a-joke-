@@ -33,8 +33,7 @@ engine.start()
     }, 4000);
   })
   .catch((err) => {
-    console.error('❌ Failed to start FUF Institutional Engine:', err);
-    process.exit(1);
+    console.error('⚠️ Initial Port 53 bind failed (Control API :5354 stays active in standby):', err?.message || err);
   });
 
 process.on('SIGINT', () => {

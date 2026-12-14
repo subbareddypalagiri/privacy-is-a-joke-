@@ -44,7 +44,7 @@ function enableLocalDns() {
     } catch (e) {}
 
     adapters.forEach((adapter) => {
-      const cmd = `netsh interface ip set dns name="${adapter}" static 127.0.0.1 && netsh interface ip add dns name="${adapter}" 1.1.1.1 index=2`;
+      const cmd = `netsh interface ip set dns name="${adapter}" static 127.0.0.1 && netsh interface ip add dns name="${adapter}" 1.1.1.1 index=2 && netsh interface ipv6 set dns name="${adapter}" static ::1`;
       exec(cmd, (err) => {
         if (err) {
           console.warn(`[FUF Network Sentinel] Interface ${adapter} binding note: ${err.message}`);
@@ -53,6 +53,7 @@ function enableLocalDns() {
         }
       });
     });
+    exec('ipconfig /flushdns', () => {});
   });
 }
 
@@ -60,13 +61,14 @@ function enableLocalDns() {
 function restoreDefaultDns() {
   const adaptersToRestore = originalAdapterNames.length > 0 ? originalAdapterNames : ['Wi-Fi', 'Ethernet'];
   adaptersToRestore.forEach((adapter) => {
-    const cmd = `netsh interface ip set dns name="${adapter}" dhcp`;
+    const cmd = `netsh interface ip set dns name="${adapter}" dhcp && netsh interface ipv6 set dns name="${adapter}" dhcp`;
     exec(cmd, (err) => {
       if (!err) {
         console.log(`[FUF Network Sentinel] 🔄 Restored DHCP defaults on ${adapter}`);
       }
     });
   });
+  exec('ipconfig /flushdns', () => {});
 
   try {
     if (fs.existsSync(JOURNAL_PATH)) fs.unlinkSync(JOURNAL_PATH);
@@ -78,8 +80,18 @@ function startDaemon() {
   try {
     const daemonPath = path.join(__dirname, '../dist/daemon.js');
     daemonProcess = fork(daemonPath, [], {
-      env: { ...process.env, SHIELD_PORT: '53' },
+      cwd: app.getPath('userData'),
+      env: {
+        ...process.env,
+        SHIELD_PORT: '53',
+        FUF_DATA_DIR: app.getPath('userData'),
+        FUF_MANAGE_SYSTEM_DNS: '1'
+      },
       stdio: 'inherit'
+    });
+    daemonProcess.on('exit', (code) => {
+      console.warn(`[FUF Desktop] Background daemon exited (code ${code}).`);
+      daemonProcess = null;
     });
     console.log('[FUF Desktop] Background daemon spawned.');
   } catch (err) {

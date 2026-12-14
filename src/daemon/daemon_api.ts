@@ -5,9 +5,23 @@
 
 import http from 'http';
 import os from 'os';
+import { exec } from 'child_process';
 import { MobileProfileGenerator } from '../core/mobile_profile_generator';
 import { QuantumArmorEngine } from '../crypto/quantum_armor';
 import { ZkAnonymityEngine } from '../crypto/zk_anonymity';
+
+function syncWindowsSystemDns(enable: boolean): Promise<void> {
+  if (process.platform !== 'win32' || process.env.FUF_MANAGE_SYSTEM_DNS !== '1') {
+    return Promise.resolve();
+  }
+  const psScript = enable
+    ? `$adapters = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Select-Object -ExpandProperty Name; foreach ($a in $adapters) { netsh interface ip set dns name="$a" static 127.0.0.1 | Out-Null; netsh interface ip add dns name="$a" 1.1.1.1 index=2 | Out-Null; netsh interface ipv6 set dns name="$a" static ::1 | Out-Null }; ipconfig /flushdns | Out-Null`
+    : `$adapters = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Select-Object -ExpandProperty Name; foreach ($a in $adapters) { netsh interface ip set dns name="$a" source=dhcp | Out-Null; netsh interface ipv6 set dns name="$a" source=dhcp | Out-Null }; ipconfig /flushdns | Out-Null`;
+
+  return new Promise((resolve) => {
+    exec(`powershell -NoProfile -Command "${psScript.replace(/"/g, '\\"')}"`, { timeout: 5000 }, () => resolve());
+  });
+}
 
 function getLocalLanIp(): string {
   const nets = os.networkInterfaces();
@@ -184,19 +198,26 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
     if (url.pathname === '/api/toggle' && req.method === 'POST') {
       let body = '';
       req.on('data', (chunk) => (body += chunk));
-      req.on('end', () => {
+      req.on('end', async () => {
         try {
-          const { enabled } = JSON.parse(body);
-          if (enabled && !engine.stats.running) {
-            engine.start();
-          } else if (!enabled && engine.stats.running) {
-            engine.stop();
+          const { enabled } = JSON.parse(body || '{}');
+          if (enabled) {
+            if (!engine.stats.running) {
+              await engine.start();
+            }
+            await syncWindowsSystemDns(true);
+          } else {
+            await syncWindowsSystemDns(false);
+            if (engine.stats.running) {
+              engine.stop();
+            }
           }
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: true, running: engine.stats.running }));
-        } catch (e) {
-          res.writeHead(400);
-          res.end(JSON.stringify({ error: 'Invalid JSON' }));
+        } catch (e: any) {
+          const errMsg = e?.message || 'Failed to toggle DNS engine (run as Administrator if Port 53 is blocked).';
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, running: engine.stats.running, error: errMsg }));
         }
       });
       return;

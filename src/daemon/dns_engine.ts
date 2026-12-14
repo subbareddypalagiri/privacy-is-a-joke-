@@ -59,6 +59,7 @@ export class ProductionDnsEngine {
   private cachedQueries: number = 0;
   private cnameUncloaked: number = 0;
   private recentSecurityEvents: SecurityEvent[] = [];
+  public lastError: string | null = null;
 
   constructor(port: number = 53) {
     this.port = port;
@@ -83,17 +84,31 @@ export class ProductionDnsEngine {
       entropyPercentage: normalizedPercent || 100,
       activePersona: this.deepPoisoner.getStats().currentPersona,
       fastestUpstream: this.multiDoh.getFastestProviderName(),
+      lastError: this.lastError,
       recentSecurityEvents: this.recentSecurityEvents,
     };
   }
 
   public start(): Promise<void> {
+    if (!this.apiServer) {
+      try {
+        this.apiServer = startControlApi(this);
+      } catch (e) {}
+    }
+
+    if (this.server) {
+      this.lastError = null;
+      return Promise.resolve();
+    }
+
     return new Promise((resolve, reject) => {
       try {
+        this.lastError = null;
         this.server = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 
         this.server.on('error', (err) => {
           console.error('[FUF Institutional Engine] UDP Error on Port 53:', err);
+          this.lastError = err.message;
           this.server?.close();
           this.server = null;
           reject(err);
@@ -105,22 +120,20 @@ export class ProductionDnsEngine {
 
         this.server.on('listening', () => {
           const address = this.server?.address();
+          this.lastError = null;
           console.log(`[FUF Institutional Engine] 🛡️ Port 53 High-Performance Socket Active @ 127.0.0.1:${address?.port}`);
           this.startPoisoningRoutine();
           this.threatSyncer.startPeriodicSync();
           this.networkWatcher.startWatching();
-          if (!this.apiServer) {
-            try {
-              this.apiServer = startControlApi(this);
-            } catch (e) {}
-          }
           resolve();
         });
 
-          this.server.bind(this.port, '0.0.0.0', () => {
-            console.log(`[FUF Institutional Engine] 🛡️ Port 53 Listening on 0.0.0.0 (LAN & Mobile Ready)`);
-          });
-        } catch (err) {
+        this.server.bind(this.port, '0.0.0.0', () => {
+          console.log(`[FUF Institutional Engine] 🛡️ Port 53 Listening on 0.0.0.0 (LAN & Mobile Ready)`);
+        });
+      } catch (err: any) {
+        this.lastError = err?.message || String(err);
+        this.server = null;
         reject(err);
       }
     });

@@ -49,5 +49,6 @@ export interface SystemHealthMetrics {
   entropyPercentage: number;
   activePersona: string;
   fastestUpstream: string;
+  lastError?: string | null;
   recentSecurityEvents: SecurityEvent[];
 }

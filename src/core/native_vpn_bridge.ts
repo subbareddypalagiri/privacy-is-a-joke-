@@ -23,6 +23,7 @@ export interface NativeVpnStats {
   bankSafeQueries: number;
   blocklistRuleCount: number;
   upstreamMode: 'cloudflare_doh' | 'quad9_doh' | 'google_doh' | 'udp_direct';
+  lastError?: string | null;
   recentLogs: VpnLogEntry[];
 }
 

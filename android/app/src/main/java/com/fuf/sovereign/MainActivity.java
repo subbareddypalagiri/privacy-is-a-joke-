@@ -18,6 +18,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FufVpnPlugin.class);
         super.onCreate(savedInstanceState);
 
+        // Pre-warm the 66k domain blocklist off the UI main thread so 1-tap VPN start is instant
+        new Thread(() -> FufVpnService.getBlocklist(getApplicationContext()), "FufBlocklistPrewarm").start();
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED) {

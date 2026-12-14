@@ -81,7 +81,7 @@ export class DynamicFilterEngine {
   private dbPath: string;
   private lastSyncTimestamp: number = Date.now();
 
-  constructor(dbDir: string = process.cwd()) {
+  constructor(dbDir: string = process.env.FUF_DATA_DIR || process.cwd()) {
     this.dbPath = path.join(dbDir, 'threat_db.bin');
     this.activeBuffer = new FilterBuffer();
     this.shadowBuffer = new FilterBuffer();

@@ -81,13 +81,13 @@ if %errorlevel% equ 0 (
 echo [*] Launching Self-Healing Sovereign Daemon Supervisor...
 if not "%BUN_EXE%"=="" (
     echo [OK] Using Bun Runtime: "%BUN_EXE%"
-    start "FUF Daemon (Self-Healing Watchdog)" cmd /k "cd /d "%~dp0" && "%BUN_EXE%" run scripts/daemon_watchdog.js"
+    start "FUF Daemon (Self-Healing Watchdog)" /D "%~dp0" "%BUN_EXE%" run scripts/daemon_watchdog.js
     echo [*] Launching Cyberpunk Defense HUD...
-    start "FUF Dashboard (Vite)" cmd /k "cd /d "%~dp0" && "%BUN_EXE%" run dev"
+    start "FUF Dashboard (Vite)" /D "%~dp0" "%BUN_EXE%" run dev
 ) else (
-    start "FUF Daemon (Self-Healing Watchdog)" cmd /k "cd /d "%~dp0" && npx tsx scripts/daemon_watchdog.js"
+    start "FUF Daemon (Self-Healing Watchdog)" /D "%~dp0" cmd /k "npx tsx scripts/daemon_watchdog.js"
     echo [*] Launching Cyberpunk Defense HUD...
-    start "FUF Dashboard (Vite)" cmd /k "cd /d "%~dp0" && npm run dev"
+    start "FUF Dashboard (Vite)" /D "%~dp0" cmd /k "npm run dev"
 )
 
 timeout /t 3 >nul

@@ -71,6 +71,11 @@ export const MobileShieldApp: React.FC = () => {
     const s = await NativeVpnBridge.getStats();
     if (s) {
       setStats(s);
+      if (!s.active && s.lastError) {
+        setErrorMsg(s.lastError);
+      } else if (s.active) {
+        setErrorMsg(null);
+      }
     }
   }, []);
 
@@ -100,7 +105,7 @@ export const MobileShieldApp: React.FC = () => {
           setErrorMsg(res.error || 'Could not start Android VPN');
         }
       }
-      setTimeout(refreshData, 350);
+      await refreshData();
     } finally {
       setBusy(false);
     }
@@ -270,6 +275,12 @@ export const MobileShieldApp: React.FC = () => {
           {errorMsg && (
             <div className="mt-3 p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 font-mono">
               {errorMsg}
+            </div>
+          )}
+
+          {stats.active && stats.totalQueries === 0 && (
+            <div className="mt-3 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 font-mono leading-relaxed">
+              VPN tunnel is UP. Open any app/browser to inspect queries, and keep Android Settings &rarr; Network &rarr; Private DNS on Automatic or Off.
             </div>
           )}
         </section>

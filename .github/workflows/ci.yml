@@ -62,7 +62,9 @@ jobs:
         run: npm ci || npm install
 
       - name: Build Web Bundle & Sync Capacitor Android
-        run: npm run mobile:build
+        run: |
+          npm run mobile:build
+          rm -rf android/app/src/main/assets/public/downloads
 
       - name: Setup Java JDK (Temurin 21)
         uses: actions/setup-java@v4

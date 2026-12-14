@@ -42,25 +42,52 @@ public class FufVpnPlugin extends Plugin {
         if (prepareIntent != null) {
             startActivityForResult(call, prepareIntent, "vpnPermissionResult");
         } else {
-            startServiceDirectly();
-            JSObject ret = new JSObject();
-            ret.put("success", true);
-            ret.put("active", true);
-            call.resolve(ret);
+            awaitVpnStartAndResolve(call);
         }
     }
 
     @ActivityCallback
     private void vpnPermissionResult(PluginCall call, ActivityResult result) {
         if (result.getResultCode() == Activity.RESULT_OK) {
-            startServiceDirectly();
-            JSObject ret = new JSObject();
-            ret.put("success", true);
-            ret.put("active", true);
-            call.resolve(ret);
+            awaitVpnStartAndResolve(call);
         } else {
             call.reject("VPN permission denied by user");
         }
+    }
+
+    private void awaitVpnStartAndResolve(PluginCall call) {
+        try {
+            startServiceDirectly();
+        } catch (Exception e) {
+            call.reject("Could not start VPN service: " + e.getMessage());
+            return;
+        }
+
+        new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 3000L;
+            while (System.currentTimeMillis() < deadline) {
+                if (FufVpnService.isRunning) {
+                    JSObject ret = new JSObject();
+                    ret.put("success", true);
+                    ret.put("active", true);
+                    call.resolve(ret);
+                    return;
+                }
+                if (FufVpnService.lastError != null) {
+                    call.reject(FufVpnService.lastError);
+                    return;
+                }
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException ignored) {
+                    break;
+                }
+            }
+            String err = FufVpnService.lastError != null
+                    ? FufVpnService.lastError
+                    : "VPN service did not establish within 3s (disable any conflicting Always-on VPN and retry).";
+            call.reject(err);
+        }, "FufVpnStartWaiter").start();
     }
 
     @PluginMethod
@@ -70,10 +97,20 @@ public class FufVpnPlugin extends Plugin {
         intent.setAction(FufVpnService.ACTION_STOP);
         context.startService(intent);
 
-        JSObject ret = new JSObject();
-        ret.put("success", true);
-        ret.put("active", false);
-        call.resolve(ret);
+        new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 1200L;
+            while (FufVpnService.isRunning && System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(40);
+                } catch (InterruptedException ignored) {
+                    break;
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            ret.put("active", FufVpnService.isRunning);
+            call.resolve(ret);
+        }, "FufVpnStopWaiter").start();
     }
 
     @PluginMethod

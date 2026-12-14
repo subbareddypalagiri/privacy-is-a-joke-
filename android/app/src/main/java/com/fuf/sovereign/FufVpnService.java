@@ -64,6 +64,7 @@ public class FufVpnService extends VpnService {
     public static volatile boolean isRunning = false;
     public static volatile long startedAtMs = 0L;
     public static volatile String upstreamMode = "cloudflare_doh";
+    public static volatile String lastError = null;
 
     private static final AtomicLong totalQueries = new AtomicLong(0);
     private static final AtomicLong blockedQueries = new AtomicLong(0);
@@ -198,6 +199,7 @@ public class FufVpnService extends VpnService {
             obj.put("bankSafeQueries", bankSafeQueries.get());
             obj.put("blocklistRuleCount", bl.getTotalRuleCount());
             obj.put("upstreamMode", upstreamMode);
+            obj.put("lastError", lastError != null ? lastError : JSONObject.NULL);
 
             JSONArray logs = new JSONArray();
             int count = 0;
@@ -262,16 +264,40 @@ public class FufVpnService extends VpnService {
         return START_STICKY;
     }
 
+    private ParcelFileDescriptor establishTunInterface(boolean includeIpv6) {
+        Builder builder = new Builder();
+        builder.setSession("FUF Sovereign DNS Shield");
+        builder.setMtu(1500);
+
+        // Virtual IPv4 DNS route (only DNS packets to 10.111.0.1 enter TUN; normal data stays native)
+        builder.addAddress("10.111.0.2", 32);
+        builder.addDnsServer("10.111.0.1");
+        builder.addRoute("10.111.0.1", 32);
+
+        if (includeIpv6) {
+            // Virtual IPv6 DNS route for Jio/Airtel 5G dual-stack networks
+            builder.addAddress("fd66:7566::2", 128);
+            builder.addDnsServer("fd66:7566::1");
+            builder.addRoute("fd66:7566::1", 128);
+        }
+
+        // Blocking mode = kernel sleeps cleanly with 0% CPU until a DNS packet arrives
+        builder.setBlocking(true);
+        return builder.establish();
+    }
+
     private void startVpn() {
         if (isRunning && vpnInterface != null) {
             Log.d(TAG, "FUF VPN is already running.");
+            lastError = null;
             return;
         }
 
+        lastError = null;
         try {
             loadPersistedStats(this);
-            getBlocklist(this);
 
+            // Call startForeground() immediately before heavy work to avoid Android 12+ foreground timeouts
             createNotificationChannel();
             Notification notification = buildForegroundNotification();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -280,33 +306,28 @@ public class FufVpnService extends VpnService {
                 startForeground(NOTIFICATION_ID, notification);
             }
 
-            Builder builder = new Builder();
-            builder.setSession("FUF Sovereign DNS Shield");
-            builder.setMtu(1500);
+            getBlocklist(this);
 
-            // Virtual IPv4 DNS route (only DNS packets to 10.111.0.1 enter TUN; normal data stays native)
-            builder.addAddress("10.111.0.2", 32);
-            builder.addDnsServer("10.111.0.1");
-            builder.addRoute("10.111.0.1", 32);
+            ParcelFileDescriptor established = null;
+            try {
+                established = establishTunInterface(true);
+            } catch (Exception ipv6Ex) {
+                Log.w(TAG, "Dual-stack TUN establish failed, retrying IPv4-only: " + ipv6Ex.getMessage());
+            }
+            if (established == null) {
+                established = establishTunInterface(false);
+            }
 
-            // Virtual IPv6 DNS route for Jio/Airtel 5G dual-stack networks
-            builder.addAddress("fd66:7566::2", 128);
-            builder.addDnsServer("fd66:7566::1");
-            builder.addRoute("fd66:7566::1", 128);
-
-            // Blocking mode = kernel sleeps cleanly with 0% CPU until a DNS packet arrives
-            // Note: Upstream DoH & UDP sockets explicitly call VpnService.protect() so we do not
-            // disallow our own package — this allows in-app WebView verification tests to work identically.
-            builder.setBlocking(true);
-
-            vpnInterface = builder.establish();
+            vpnInterface = established;
             if (vpnInterface == null) {
-                Log.e(TAG, "VpnService.Builder.establish() returned null (permission missing or revoked).");
+                lastError = "Android blocked TUN interface (check if another VPN or Always-on VPN is active).";
+                Log.e(TAG, "VpnService.Builder.establish() returned null (permission missing or another VPN active).");
                 stopVpn();
                 return;
             }
 
             isRunning = true;
+            lastError = null;
             startedAtMs = System.currentTimeMillis();
             queryExecutor = Executors.newFixedThreadPool(8);
 
@@ -316,7 +337,8 @@ public class FufVpnService extends VpnService {
 
             Log.i(TAG, "FUF Local DNS Firewall VPN started. Rules loaded: " + getBlocklist(this).getTotalRuleCount());
         } catch (Exception e) {
-            Log.e(TAG, "Failed to establish VPN interface: " + e.getMessage(), e);
+            lastError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            Log.e(TAG, "Failed to establish VPN interface: " + lastError, e);
             stopVpn();
         }
     }

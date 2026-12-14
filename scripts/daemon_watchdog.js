@@ -47,7 +47,7 @@ function startSupervisedDaemon() {
   daemonProcess = spawn(runner, runnerArgs, {
     stdio: 'inherit',
     shell: !isBun,
-    env: { ...process.env, SHIELD_PORT: '53' }
+    env: { ...process.env, SHIELD_PORT: '53', FUF_MANAGE_SYSTEM_DNS: '1' }
   });
 
   daemonProcess.on('exit', (code, signal) => {
