@@ -15,8 +15,8 @@ export class IndustrialDnsCache {
     this.maxEntries = maxEntries;
   }
 
-  public get(domain: DomainName, transactionId: number): Buffer | null {
-    const key = domain.toLowerCase().trim();
+  public get(domain: DomainName, transactionId: number, qType: number = 1): Buffer | null {
+    const key = `${domain.toLowerCase().trim()}|${qType}`;
     const entry = this.cache.get(key);
 
     if (!entry) {
@@ -38,8 +38,8 @@ export class IndustrialDnsCache {
     return clonedPacket;
   }
 
-  public set(domain: DomainName, packet: Buffer, ttlSeconds: number = 300, upstream: string = 'Cloudflare-DoH', latencyMs: number = 10): void {
-    const key = domain.toLowerCase().trim();
+  public set(domain: DomainName, packet: Buffer, ttlSeconds: number = 300, upstream: string = 'Cloudflare-DoH', latencyMs: number = 10, qType: number = 1): void {
+    const key = `${domain.toLowerCase().trim()}|${qType}`;
 
     // LRU Eviction if full
     if (this.cache.size >= this.maxEntries) {

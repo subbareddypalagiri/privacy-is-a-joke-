@@ -66,6 +66,7 @@ export class ProductionDnsEngine {
   private cnameUncloaked: number = 0;
   private recentSecurityEvents: SecurityEvent[] = [];
   public lastError: string | null = null;
+  private poisonTimer: NodeJS.Timeout | null = null;
 
   constructor(port: number = 53) {
     this.port = port;
@@ -99,7 +100,9 @@ export class ProductionDnsEngine {
     if (!this.apiServer) {
       try {
         this.apiServer = startControlApi(this);
-      } catch (e) {}
+      } catch (e: any) {
+        console.warn('[FUF Institutional Engine] Control API bind skipped:', e?.message || e);
+      }
     }
 
     if (this.server) {
@@ -146,6 +149,10 @@ export class ProductionDnsEngine {
   }
 
   public stop(): void {
+    if (this.poisonTimer) {
+      clearInterval(this.poisonTimer);
+      this.poisonTimer = null;
+    }
     if (this.server) {
       this.threatSyncer.stop();
       this.server.close();
@@ -186,8 +193,8 @@ export class ProductionDnsEngine {
       return this.createNxdomainResponse(msg);
     }
 
-    // 1. In-Memory Sub-Millisecond Cache Check (< 0.05ms)
-    const cachedPacket = this.cache.get(domain, txId);
+    // 1. In-Memory Sub-Millisecond Cache Check (< 0.05ms) keyed by (domain, qType)
+    const cachedPacket = this.cache.get(domain, txId, qType);
     if (cachedPacket) {
       this.cachedQueries += 1;
       this.recordSecurityEvent(domain, 'FORWARDED_CACHE_HIT', 'ZONE_B_ENCRYPTED', Date.now() - start);
@@ -197,7 +204,7 @@ export class ProductionDnsEngine {
     // 2. Zone A Banking & Govt Whitelist (100% Uninterrupted Safe Route)
     if (this.bankRouter.isBankOrGovt(domain)) {
       this.recordSecurityEvent(domain, 'BANKING_SAFE_ROUTE', 'ZONE_A_FINANCIAL', Date.now() - start);
-      return this.forwardMultiDohDirect(msg, domain, start, true);
+      return this.forwardMultiDohDirect(msg, domain, start, true, qType);
     }
 
     // Military Vector 23: Anti-Pegasus Zero-Click Spyware & C2 Quarantine
@@ -256,10 +263,10 @@ export class ProductionDnsEngine {
     }
 
     // 5. Clean Web Traffic -> Multi-Upstream Racing DoH Engine
-    return this.forwardMultiDohDirect(msg, domain, start);
+    return this.forwardMultiDohDirect(msg, domain, start, false, qType);
   }
 
-  private async forwardMultiDohDirect(msg: Buffer, domain: string, start: number, isBankSafe: boolean = false): Promise<Buffer> {
+  private async forwardMultiDohDirect(msg: Buffer, domain: string, start: number, isBankSafe: boolean = false, qType: number = 1): Promise<Buffer> {
     try {
       const { response, upstream, latencyMs } = await this.multiDoh.resolve(msg);
 
@@ -277,7 +284,7 @@ export class ProductionDnsEngine {
       }
 
       this.forwardedQueries += 1;
-      this.cache.set(domain, response, 300, upstream, latencyMs);
+      this.cache.set(domain, response, 300, upstream, latencyMs, qType);
       this.recordSecurityEvent(domain, 'FORWARDED_DOH', 'ZONE_B_ENCRYPTED', Date.now() - start, upstream);
       return response;
     } catch (err) {
@@ -338,7 +345,8 @@ export class ProductionDnsEngine {
       this.deepPoisoner.dispatchNextEntropyPulse();
     }
 
-    setInterval(() => {
+    if (this.poisonTimer) clearInterval(this.poisonTimer);
+    this.poisonTimer = setInterval(() => {
       if (this.server) {
         const pulse = this.deepPoisoner.dispatchNextEntropyPulse();
         this.recordSecurityEvent(`[AI-Entropy: ${pulse.query.slice(0, 24)}...]`, 'FORWARDED_DOH', 'ZONE_B_ENCRYPTED', 10);
@@ -368,47 +376,71 @@ export class ProductionDnsEngine {
     return this.buildSyntheticResponse(query, 0, true);
   }
 
-  private buildSyntheticResponse(query: Buffer, rcode: number, includeNullA: boolean): Buffer {
+  private buildSyntheticResponse(query: Buffer, rcode: number, includeNullSinkhole: boolean): Buffer {
     if (query.length < 12) {
       return Buffer.from([0x00, 0x00, 0x81, 0x83, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
     }
 
     let offset = 12;
-    while (offset < query.length && query[offset] !== 0) {
-      offset += 1 + query[offset];
+    while (offset < query.length) {
+      const len = query[offset];
+      if (len === 0) {
+        offset += 1;
+        break;
+      }
+      if ((len & 0xc0) === 0xc0) {
+        offset += 2;
+        break;
+      }
+      offset += 1 + len;
     }
-    offset += 1; // skip null byte
-    offset += 4; // skip QTYPE (2) + QCLASS (2)
 
-    if (offset > query.length) {
+    if (offset + 4 > query.length) {
       const resp = Buffer.from(query);
       resp[2] = 0x81;
       resp[3] = 0x80 | (rcode & 0x0f);
       return resp;
     }
 
+    const qType = query.readUInt16BE(offset);
+    offset += 4; // skip QTYPE (2) + QCLASS (2)
+
+    const isIPv4 = qType === 1;
+    const isIPv6 = qType === 28;
+    const emitAnswer = includeNullSinkhole && (isIPv4 || isIPv6);
+    const effectiveRcode = includeNullSinkhole && !emitAnswer ? 3 : rcode; // NXDOMAIN for sinkholed HTTPS/TXT/etc.
+
     const header = Buffer.alloc(12);
     header.writeUInt16BE(query.readUInt16BE(0), 0); // Preserved Transaction ID
-    header.writeUInt16BE(0x8180 | (rcode & 0x0f), 2);
+    header.writeUInt16BE(0x8180 | (effectiveRcode & 0x0f), 2);
     header.writeUInt16BE(1, 4);      // QDCOUNT: 1
-    header.writeUInt16BE(includeNullA ? 1 : 0, 6);
+    header.writeUInt16BE(emitAnswer ? 1 : 0, 6);
     header.writeUInt16BE(0, 8);      // NSCOUNT: 0
     header.writeUInt16BE(0, 10);     // ARCOUNT: 0
 
     const question = query.subarray(12, offset);
-    if (!includeNullA) {
+    if (!emitAnswer) {
       return Buffer.concat([header, question]);
     }
 
-    // RFC 1035 A Record pointing to 0.0.0.0
-    const answer = Buffer.from([
-      0xc0, 0x0c,             // Compressed name pointer to QNAME at byte 12
-      0x00, 0x01,             // Type: A (IPv4)
-      0x00, 0x01,             // Class: IN (Internet)
-      0x00, 0x00, 0x00, 0x3c, // TTL: 60 seconds
-      0x00, 0x04,             // RDLENGTH: 4 bytes
-      0x00, 0x00, 0x00, 0x00  // RDATA: 0.0.0.0 (Sinkholed)
-    ]);
+    // RFC 1035 A (0.0.0.0) or AAAA (::) null-routed answer matching client QTYPE
+    const answer = isIPv6
+      ? Buffer.from([
+          0xc0, 0x0c,             // Compressed name pointer to QNAME at byte 12
+          0x00, 0x1c,             // Type: AAAA (IPv6)
+          0x00, 0x01,             // Class: IN
+          0x00, 0x00, 0x00, 0x3c, // TTL: 60s
+          0x00, 0x10,             // RDLENGTH: 16 bytes
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ])
+      : Buffer.from([
+          0xc0, 0x0c,             // Compressed name pointer to QNAME at byte 12
+          0x00, 0x01,             // Type: A (IPv4)
+          0x00, 0x01,             // Class: IN (Internet)
+          0x00, 0x00, 0x00, 0x3c, // TTL: 60 seconds
+          0x00, 0x04,             // RDLENGTH: 4 bytes
+          0x00, 0x00, 0x00, 0x00  // RDATA: 0.0.0.0 (Sinkholed)
+        ]);
 
     return Buffer.concat([header, question, answer]);
   }

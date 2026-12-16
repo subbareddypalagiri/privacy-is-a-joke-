@@ -369,7 +369,7 @@ export const Dashboard: React.FC = () => {
           <CanvasTestBench />
         </section>
 
-        {/* 16-Vector Sovereign Defense Grid Matrix */}
+        {/* 47-Vector Sovereign Defense Grid Matrix */}
         <section className="rounded-3xl p-6 sm:p-8 bg-[#0c0c0e]/90 border border-[#27272a] shadow-2xl">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#27272a] mb-6 gap-2">
             <div>

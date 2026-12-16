@@ -335,6 +335,49 @@ public final class DnsPacketUtils {
         return pkt;
     }
 
+    /**
+     * Encodes an RFC 1035 standard DNS query packet (RD=1, QDCOUNT=1) for diagnostics and DoH probes.
+     */
+    public static byte[] buildDnsQuery(String domain, int qType) {
+        return buildDnsQuery(domain, qType, (int) (System.nanoTime() & 0xFFFF));
+    }
+
+    public static byte[] buildDnsQuery(String domain, int qType, int txId) {
+        if (domain == null) return null;
+        String clean = domain.trim().toLowerCase();
+        while (clean.startsWith(".")) clean = clean.substring(1);
+        while (clean.endsWith(".")) clean = clean.substring(0, clean.length() - 1);
+        if (clean.isEmpty()) return null;
+
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            out.write((txId >> 8) & 0xFF);
+            out.write(txId & 0xFF);
+            out.write(0x01); // Standard Query + Recursion Desired
+            out.write(0x00);
+            out.write(0x00); out.write(0x01); // QDCOUNT = 1
+            out.write(0x00); out.write(0x00); // ANCOUNT = 0
+            out.write(0x00); out.write(0x00); // NSCOUNT = 0
+            out.write(0x00); out.write(0x00); // ARCOUNT = 0
+
+            String[] labels = clean.split("\\.");
+            for (String label : labels) {
+                if (label.isEmpty()) continue;
+                byte[] bytes = label.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                if (bytes.length > 63) return null;
+                out.write(bytes.length & 0xFF);
+                out.write(bytes);
+            }
+            out.write(0x00); // Root null terminator
+            out.write((qType >> 8) & 0xFF);
+            out.write(qType & 0xFF);
+            out.write(0x00); out.write(0x01); // QCLASS = IN
+            return out.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static int computeChecksum(byte[] buf, int offset, int length) {
         long sum = 0;
         int i = offset;

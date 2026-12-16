@@ -141,7 +141,7 @@ export const Popup: React.FC = () => {
           </div>
           <div>
             <h1 className="text-base font-bold tracking-tight text-white flex items-center gap-1.5">
-              FUF <span className="text-[9px] text-amber-400 font-mono font-bold px-1.5 py-0.2 rounded border border-amber-500/30 bg-amber-500/10">16-VECT</span>
+              FUF <span className="text-[9px] text-amber-400 font-mono font-bold px-1.5 py-0.2 rounded border border-amber-500/30 bg-amber-500/10">47-VECT</span>
             </h1>
             <p className="text-[10px] text-[#71717a] font-mono">Cognitive Privacy Extension</p>
           </div>
@@ -179,7 +179,7 @@ export const Popup: React.FC = () => {
               </span>
               <span className="text-[10px] text-[#71717a]">
                 {state.enabled
-                  ? 'All 16 defense vectors online'
+                  ? 'All 47 defense vectors online'
                   : 'Surveillance protection suspended'}
               </span>
             </div>
@@ -231,7 +231,7 @@ export const Popup: React.FC = () => {
           <span className="font-mono text-[10px] uppercase tracking-wider text-[#71717a] font-bold">
             Active Defenses
           </span>
-          <span className="text-[9px] text-amber-400 font-mono font-bold bg-amber-500/10 px-1.5 py-0.2 rounded border border-amber-500/20">Manifest V3</span>
+          <span className="text-[9px] text-amber-400 font-mono font-bold bg-amber-500/10 px-1.5 py-0.2 rounded border border-amber-500/20">52 MV3 Rules</span>
         </div>
 
         <ToggleSwitch

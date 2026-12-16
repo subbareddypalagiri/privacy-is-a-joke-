@@ -241,12 +241,21 @@ public class TrackerBlocklist {
         }
 
         try {
-            File file = new File(appContext.getFilesDir(), DYNAMIC_FEED_FILE);
-            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file, false), StandardCharsets.UTF_8)) {
+            File target = new File(appContext.getFilesDir(), DYNAMIC_FEED_FILE);
+            File tempFile = new File(appContext.getFilesDir(), DYNAMIC_FEED_FILE + ".tmp");
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(tempFile, false), StandardCharsets.UTF_8)) {
                 for (String d : fetched) {
                     writer.write(d);
                     writer.write('\n');
                 }
+                writer.flush();
+            }
+            if (target.exists() && !tempFile.renameTo(target)) {
+                if (!target.delete() || !tempFile.renameTo(target)) {
+                    throw new java.io.IOException("Atomic rename failed for " + DYNAMIC_FEED_FILE);
+                }
+            } else if (!target.exists() && !tempFile.renameTo(target)) {
+                throw new java.io.IOException("Atomic rename failed for new " + DYNAMIC_FEED_FILE);
             }
             this.dynamicFeedRules = Collections.unmodifiableSet(fetched);
             recomputeRuleCount();

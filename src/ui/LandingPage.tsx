@@ -81,7 +81,7 @@ export default function LandingPage() {
             {/* Nav Links */}
             <div className="hidden lg:flex items-center justify-center gap-6 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
               <a href="#vectors" className="text-xs text-[#888888] hover:text-white transition-colors tracking-wide">
-                36-Vector DEFCON Matrix
+                47-Vector DEFCON Matrix
               </a>
               <a href="#decoupler" className="text-xs text-amber-400 hover:text-amber-300 transition-colors tracking-wide font-medium">
                 Stalker Decoupler
@@ -162,10 +162,7 @@ export default function LandingPage() {
 
         {/* Hero Headline (Half White, Half Red) */}
         <h1 
-          className="hero-main-title font-bungee text-3xl sm:text-5xl md:text-6xl text-center max-w-4xl px-4 leading-[1.2] mb-4 tracking-wide"
-          style={{
-            fontFamily: "'Bungee', 'Bungee Tint', sans-serif",
-          }}
+          className="hero-main-title font-display font-extrabold text-3xl sm:text-5xl md:text-6xl text-center max-w-4xl px-4 leading-[1.15] mb-4 tracking-tight"
         >
           <span className="text-white">SURVEILLANCE</span>{" "}
           <span className="text-[#ef4444] text-red-500 drop-shadow-[0_0_25px_rgba(239,68,68,0.5)]">DEFENSE</span>
@@ -357,14 +354,14 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* 36-Vector DEFCON-1 Sovereign Defense Grid */}
+      {/* 47-Vector DEFCON-1 Sovereign Defense Grid */}
       <section id="vectors" className="max-w-7xl mx-auto px-6 py-20 relative z-10 border-t border-[#27272a]">
         <div className="text-center max-w-3xl mx-auto mb-16">
           <span className="text-xs font-mono uppercase tracking-widest text-amber-400 font-bold px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20">
             DEFCON-1 ZERO-LEAKAGE SINKHOLE
           </span>
           <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white mt-4 font-display">
-            The 36-Vector Sovereign Defense Matrix
+            The 47-Vector Sovereign Defense Matrix
           </h2>
           <p className="text-sm sm:text-base text-[#a1a1aa] mt-3 leading-relaxed">
             Eliminates cross-app tracking, first-party proxy leaks, DGA malware C2s, WebRTC STUN LAN exposure, deep link traps, and spatial sensor correlation across all devices with zero performance penalty.

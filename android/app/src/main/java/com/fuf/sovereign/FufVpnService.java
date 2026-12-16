@@ -63,6 +63,7 @@ public class FufVpnService extends VpnService {
     public static final String ACTION_STOP = "com.fuf.sovereign.STOP";
 
     public static volatile boolean isRunning = false;
+    private static volatile FufVpnService activeInstance = null;
     public static volatile long startedAtMs = 0L;
     public static volatile String upstreamMode = "cloudflare_doh";
     public static volatile String lastError = null;
@@ -249,13 +250,40 @@ public class FufVpnService extends VpnService {
             res.put("category", eval.category);
             res.put("matchedRule", eval.matchedRule);
 
-            if (eval.isBlocked() && isRunning) {
+            if (bl.isCanaryBypassDomain(domain)) {
+                res.put("blocked", true);
+                res.put("decision", "CANARY_NXDOMAIN");
+                res.put("category", "Browser DoH Canary");
+                res.put("matchedRule", domain);
+                res.put("resolvedIp", "NXDOMAIN (RFC 8698 Canary Suppressed)");
+                res.put("latencyMs", Math.max(1, System.currentTimeMillis() - start));
+            } else if (eval.isBlocked() && isRunning) {
                 res.put("resolvedIp", "0.0.0.0 (Sinkholed by active VPN)");
                 res.put("latencyMs", Math.max(1, System.currentTimeMillis() - start));
             } else if (eval.isBlocked()) {
                 res.put("resolvedIp", "Would sinkhole (0.0.0.0) when VPN is ON");
                 res.put("latencyMs", Math.max(1, System.currentTimeMillis() - start));
             } else {
+                byte[] queryBytes = DnsPacketUtils.buildDnsQuery(domain, DnsPacketUtils.QTYPE_A);
+                if (queryBytes != null) {
+                    byte[] dohResp = executeDohQuery(activeInstance, "1.1.1.1", queryBytes);
+                    if (dohResp != null) {
+                        for (String cname : DnsPacketUtils.extractCnameTargets(dohResp, 0, dohResp.length)) {
+                            TrackerBlocklist.Evaluation cnameEval = bl.evaluate(cname);
+                            if (cnameEval.isBlocked()) {
+                                res.put("blocked", true);
+                                res.put("decision", "BLOCKED_CNAME_CLOAK");
+                                res.put("category", cnameEval.category);
+                                res.put("matchedRule", "CNAME -> " + cname);
+                                res.put("resolvedIp", isRunning
+                                        ? "0.0.0.0 (CNAME Uncloaked & Sinkholed)"
+                                        : "Would sinkhole (CNAME -> " + cname + ")");
+                                res.put("latencyMs", Math.max(1, System.currentTimeMillis() - start));
+                                return res;
+                            }
+                        }
+                    }
+                }
                 InetAddress addr = InetAddress.getByName(domain);
                 res.put("resolvedIp", addr.getHostAddress());
                 res.put("latencyMs", Math.max(1, System.currentTimeMillis() - start));
@@ -341,6 +369,7 @@ public class FufVpnService extends VpnService {
                 return;
             }
 
+            activeInstance = this;
             isRunning = true;
             lastError = null;
             startedAtMs = System.currentTimeMillis();
@@ -564,18 +593,26 @@ public class FufVpnService extends VpnService {
         } else if ("google_doh".equals(upstreamMode)) {
             hostIp = "8.8.8.8";
         }
+        return executeDohQuery(this, hostIp, dnsQuery);
+    }
 
+    private static boolean matchesTransactionId(byte[] reply, byte[] query) {
+        return reply != null && query != null && reply.length >= 12 && query.length >= 2
+                && reply[0] == query[0] && reply[1] == query[1];
+    }
+
+    private static byte[] executeDohQuery(FufVpnService vpnService, String hostIp, byte[] dnsQuery) {
         Socket rawSocket = null;
         SSLSocket sslSocket = null;
         try {
             rawSocket = new Socket();
             rawSocket.bind(new InetSocketAddress(0));
-            if (!protect(rawSocket)) {
+            if (vpnService != null && !vpnService.protect(rawSocket)) {
                 Log.w(TAG, "VpnService.protect() returned false for DoH socket");
                 return null;
             }
-            rawSocket.connect(new InetSocketAddress(hostIp, 443), 1500);
-            rawSocket.setSoTimeout(1500);
+            rawSocket.connect(new InetSocketAddress(hostIp, 443), 2500);
+            rawSocket.setSoTimeout(2500);
 
             SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
             sslSocket = (SSLSocket) factory.createSocket(rawSocket, hostIp, 443, true);
@@ -633,7 +670,7 @@ public class FufVpnService extends VpnService {
                     if (r == -1) break;
                     read += r;
                 }
-                if (read == contentLength) {
+                if (read == contentLength && matchesTransactionId(body, dnsQuery)) {
                     return body;
                 }
                 return null;
@@ -648,12 +685,13 @@ public class FufVpnService extends VpnService {
                     byte[] cur = bodyBuf.toByteArray();
                     byte[] decoded = decodeChunked(cur);
                     if (decoded != null) {
-                        return decoded;
+                        return matchesTransactionId(decoded, dnsQuery) ? decoded : null;
                     }
                 }
             }
             byte[] fullBody = bodyBuf.toByteArray();
-            return isChunked ? decodeChunked(fullBody) : fullBody;
+            byte[] result = isChunked ? decodeChunked(fullBody) : fullBody;
+            return matchesTransactionId(result, dnsQuery) ? result : null;
         } catch (Exception e) {
             Log.d(TAG, "Protected DoH fallback (" + hostIp + "): " + e.getMessage());
             return null;
@@ -723,6 +761,7 @@ public class FufVpnService extends VpnService {
     }
 
     private void maybeUpdateNotificationAndStats() {
+        if (!isRunning) return;
         long now = System.currentTimeMillis();
         if (now - lastNotificationUpdateMs > 2500) {
             lastNotificationUpdateMs = now;
@@ -739,6 +778,7 @@ public class FufVpnService extends VpnService {
 
     private void stopVpn() {
         isRunning = false;
+        activeInstance = null;
         persistStats();
 
         if (tunReaderThread != null) {

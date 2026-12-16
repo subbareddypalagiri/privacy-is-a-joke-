@@ -682,8 +682,48 @@ async function runTestSuite() {
   assert((canaryResp[3] & 0x0f) === 3, 'Returns strict NXDOMAIN (RCODE=3) for use-application-dns.net DoH canary');
   assert(canaryResp.readUInt16BE(6) === 0, 'Canary NXDOMAIN response carries 0 answer records');
 
+  // 48. Multi-QTYPE Cache Isolation & IPv6 AAAA / Type-Aware Wire Sinkhole
+  console.log('\n48. Multi-QTYPE Cache Isolation & IPv6 AAAA Sinkhole Synthesis:');
+  const qTypeCache = new IndustrialDnsCache(100);
+  const mockAResp = Buffer.from([0x11, 0x11, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01]);
+  const mockAAAAResp = Buffer.from([0x22, 0x22, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x1c]);
+  qTypeCache.set('dualstack.example', mockAResp, 300, 'Cloudflare-DoH', 8, 1);
+  qTypeCache.set('dualstack.example', mockAAAAResp, 300, 'Cloudflare-DoH', 9, 28);
+  const hitA = qTypeCache.get('dualstack.example', 0x3333, 1);
+  const hitAAAA = qTypeCache.get('dualstack.example', 0x4444, 28);
+  const missTXT = qTypeCache.get('dualstack.example', 0x5555, 16);
+  assert(hitA !== null && hitA[12] === 0x01 && hitA.readUInt16BE(0) === 0x3333, 'Returns isolated IPv4 A cache entry with rewritten TXID');
+  assert(hitAAAA !== null && hitAAAA[12] === 0x1c && hitAAAA.readUInt16BE(0) === 0x4444, 'Returns isolated IPv6 AAAA cache entry without A-record collision');
+  assert(missTXT === null, 'Does not collide A/AAAA cache entries with uncached QTYPE=16 (TXT)');
+
+  const aaaaTrackerHdr = Buffer.alloc(12);
+  aaaaTrackerHdr.writeUInt16BE(0x7788, 0);
+  aaaaTrackerHdr.writeUInt16BE(0x0100, 2);
+  aaaaTrackerHdr.writeUInt16BE(1, 4);
+  const aaaaTrackerPacket = Buffer.concat([aaaaTrackerHdr, encodeName('doubleclick.net'), Buffer.from([0x00, 0x1c, 0x00, 0x01])]);
+  const aaaaSinkResp = await dnsEngine.resolveWireQuery(aaaaTrackerPacket);
+  assert(aaaaSinkResp.readUInt16BE(0) === 0x7788, 'Preserves transaction ID on AAAA sinkhole response');
+  assert((aaaaSinkResp[3] & 0x0f) === 0 && aaaaSinkResp.readUInt16BE(6) === 1, 'Returns valid NOERROR with 1 answer for sinkholed AAAA tracker');
+  const aaaaRdataOk = aaaaSinkResp.subarray(aaaaSinkResp.length - 16).every((b) => b === 0);
+  assert(
+    aaaaSinkResp.readUInt16BE(aaaaSinkResp.length - 26) === 0x001c &&
+    aaaaSinkResp.readUInt16BE(aaaaSinkResp.length - 18) === 0x0010 &&
+    aaaaRdataOk,
+    'Emits RFC 1035 TYPE=AAAA (0x001c) with 16-byte :: RDATA instead of Type A'
+  );
+
+  // Type-aware sinkhole returns NXDOMAIN with 0 answers for non-A/AAAA record types (e.g., TXT=16)
+  const txtTrackerHdr = Buffer.alloc(12);
+  txtTrackerHdr.writeUInt16BE(0x7799, 0);
+  txtTrackerHdr.writeUInt16BE(0x0100, 2);
+  txtTrackerHdr.writeUInt16BE(1, 4);
+  const txtTrackerPacket = Buffer.concat([txtTrackerHdr, encodeName('doubleclick.net'), Buffer.from([0x00, 0x10, 0x00, 0x01])]);
+  const txtSinkResp = await dnsEngine.resolveWireQuery(txtTrackerPacket);
+  assert((txtSinkResp[3] & 0x0f) === 3 && txtSinkResp.readUInt16BE(6) === 0, 'Returns clean NXDOMAIN (0 answers) when sinkholing non-A/AAAA QTYPE=16 (TXT)');
+  dnsEngine.stop();
+
   console.log('\n========================================================');
-  console.log(`📊 FUF 45-VECTOR COMPLETE ICEBERG SOVEREIGN AUDIT: ${passed} PASSED | ${failed} FAILED`);
+  console.log(`📊 FUF 48-VECTOR COMPLETE ICEBERG SOVEREIGN AUDIT: ${passed} PASSED | ${failed} FAILED`);
   console.log('========================================================\n');
 
   if (failed > 0) {

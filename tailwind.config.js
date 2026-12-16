@@ -4,6 +4,7 @@ export default {
     "./index.html",
     "./popup.html",
     "./dashboard.html",
+    "./landing.html",
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
   darkMode: 'class',
@@ -41,12 +42,10 @@ export default {
         }
       },
       fontFamily: {
-        bungee: ['Bungee', 'Bungee Tint', 'sans-serif'],
-        bungeeTint: ['Bungee Tint', 'sans-serif'],
-        display: ['Bungee', 'Bungee Tint', 'sans-serif'],
-        sans: ['Bungee', 'Bungee Tint', 'sans-serif'],
-        mainTitle: ['Bungee', 'sans-serif'],
-        mono: ['Geist Mono', 'JetBrains Mono', 'Space Mono', 'Fira Code', 'monospace'],
+        display: ['Inter Tight', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+        mainTitle: ['Inter Tight', 'Inter', 'sans-serif'],
+        mono: ['JetBrains Mono', 'Space Mono', 'Fira Code', 'ui-monospace', 'monospace'],
       },
       boxShadow: {
         'warm-sm': '0 1px 3px rgba(61, 34, 10, 0.05), 0 1px 2px rgba(61, 34, 10, 0.03)',

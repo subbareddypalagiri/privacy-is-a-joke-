@@ -155,4 +155,16 @@ public class DnsPacketUtilsTest {
         assertEquals(1, targets.size());
         assertEquals("edge.criteo.net", targets.get(0));
     }
+
+    @Test
+    public void testBuildDnsQueryRoundTrip() {
+        byte[] query = DnsPacketUtils.buildDnsQuery("metrics.shop.example", DnsPacketUtils.QTYPE_AAAA, 0x2A4F);
+        assertNotNull(query);
+        int parsedTxId = ((query[0] & 0xFF) << 8) | (query[1] & 0xFF);
+        assertEquals(0x2A4F, parsedTxId);
+        DnsPacketUtils.DnsQuestion parsed = DnsPacketUtils.parseQuestion(query, 0, query.length);
+        assertNotNull(parsed);
+        assertEquals("metrics.shop.example", parsed.qName);
+        assertEquals(DnsPacketUtils.QTYPE_AAAA, parsed.qType);
+    }
 }

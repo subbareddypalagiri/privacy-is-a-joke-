@@ -80,40 +80,23 @@ import { DualZoneRouter } from '../kernel/dual_zone_router';
     }
   } catch (e) {}
 
+  const safeDefine = (target: any, prop: string, descriptor: PropertyDescriptor) => {
+    try {
+      Object.defineProperty(target, prop, descriptor);
+    } catch {}
+  };
+
   // =========================================================================
   // VECTOR 2: Chrome Topics API & Ad Auction Nullification
   // =========================================================================
   try {
-    try {
-      Object.defineProperty(Document.prototype, 'browsingTopics', {
-        value: undefined,
-        writable: false,
-        configurable: false,
-      });
-    } catch (e) {}
-
-    try {
-      Object.defineProperty(document, 'browsingTopics', {
-        value: undefined,
-        writable: false,
-        configurable: false,
-      });
-    } catch (e) {}
-
-    try {
-      Object.defineProperty(Navigator.prototype, 'browsingTopics', {
-        value: undefined,
-        writable: false,
-        configurable: false,
-      });
-    } catch (e) {}
+    const undefDescriptor: PropertyDescriptor = { value: undefined, writable: false, configurable: false };
+    safeDefine(Document.prototype, 'browsingTopics', undefDescriptor);
+    safeDefine(document, 'browsingTopics', undefDescriptor);
+    safeDefine(Navigator.prototype, 'browsingTopics', undefDescriptor);
 
     if ('runAdAuction' in Navigator.prototype) {
-      Object.defineProperty(Navigator.prototype, 'runAdAuction', {
-        value: undefined,
-        writable: false,
-        configurable: false,
-      });
+      safeDefine(Navigator.prototype, 'runAdAuction', undefDescriptor);
     }
   } catch (e) {}
 
@@ -121,40 +104,39 @@ import { DualZoneRouter } from '../kernel/dual_zone_router';
   // VECTOR 3: Hardware Specs Harvesting Normalization (RAM, CPU, Battery)
   // =========================================================================
   try {
-    Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', {
-      get: () => 8,
-      configurable: false,
-    });
-
-    Object.defineProperty(Navigator.prototype, 'deviceMemory', {
-      get: () => 8,
-      configurable: false,
-    });
-
-    Object.defineProperty(Navigator.prototype, 'maxTouchPoints', {
-      get: () => 0,
-      configurable: false,
-    });
+    safeDefine(Navigator.prototype, 'hardwareConcurrency', { get: () => 8, configurable: false });
+    safeDefine(Navigator.prototype, 'deviceMemory', { get: () => 8, configurable: false });
+    safeDefine(Navigator.prototype, 'maxTouchPoints', { get: () => 0, configurable: false });
 
     if ('getBattery' in navigator) {
       (navigator as any).getBattery = undefined;
     }
 
-    Object.defineProperty(screen, 'colorDepth', { get: () => 24 });
-    Object.defineProperty(screen, 'pixelDepth', { get: () => 24 });
+    safeDefine(screen, 'colorDepth', { get: () => 24 });
+    safeDefine(screen, 'pixelDepth', { get: () => 24 });
   } catch (e) {}
 
   // =========================================================================
   // VECTOR 4: Canvas, OffscreenCanvas & WebGL 3D GPU Shader Micro-Jitter
   // =========================================================================
   try {
+    // FUF-404: Session + hostname deterministic pixel perturbation (consistent per visit, unlinkable across domains/sessions)
+    const canvasSessionKey = `${hostname}|${Math.floor(Date.now() / 86400000)}`;
+    let canvasSeed = 0x811c9dc5;
+    for (let i = 0; i < canvasSessionKey.length; i++) {
+      canvasSeed ^= canvasSessionKey.charCodeAt(i);
+      canvasSeed = Math.imul(canvasSeed, 0x01000193);
+    }
+
     const applyDeterministicCanvasNoise = (ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number) => {
       const sampleW = Math.min(w, 32);
       const sampleH = Math.min(h, 32);
       const imgData = ctx.getImageData(0, 0, sampleW, sampleH);
       if (imgData && imgData.data && imgData.data.length >= 4) {
-        const idx = Math.floor(Math.random() * Math.min(10, Math.floor(imgData.data.length / 4))) * 4;
-        imgData.data[idx] = imgData.data[idx] ^ 1;
+        const maxPixels = Math.min(10, Math.floor(imgData.data.length / 4));
+        const pixelIdx = (Math.abs(canvasSeed) % maxPixels) * 4;
+        const channelOffset = (Math.abs(canvasSeed >>> 4) % 3); // R, G, or B channel
+        imgData.data[pixelIdx + channelOffset] = imgData.data[pixelIdx + channelOffset] ^ 1;
         ctx.putImageData(imgData, 0, 0);
       }
     };
