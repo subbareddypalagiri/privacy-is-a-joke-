@@ -40,10 +40,24 @@ public class TrackerBlocklist {
             "app-measurement.", "clickstream.", "telemetry.", "adtrack."
     );
 
-    // OEM & telemetry hosts to supplement bundled blocklist even if offline
+    // Browser / OS DoH bypass canary domains that MUST receive NXDOMAIN (RFC 8698)
+    // so clients use the active local FUF DNS shield instead of silently bypassing it.
+    private static final Set<String> DOH_CANARY_DOMAINS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "use-application-dns.net",
+            "mask.icloud.com",
+            "mask-h2.icloud.com"
+    )));
+
+    // OEM, e-commerce first-party telemetry, & CNAME tracker targets even when offline
     private static final List<String> SUPPLEMENTAL_MOBILE_TRACKERS = Arrays.asList(
             "adsdk.vivo.com", "adreq.vivo.com", "adlog.vivo.com", "st-sdk.vivo.com",
-            "use-application-dns.net", "mask.icloud.com", "mask-h2.icloud.com"
+            "analytics.flipkart.com", "telemetry.flipkart.com", "metrics.flipkart.com",
+            "t.meesho.com", "analytics.meesho.com", "logs.meesho.com",
+            "collect.myntra.com", "analytics.myntra.com", "track.swiggy.com",
+            "data.zomato.com", "telemetry.amazon.in", "device-metrics.amazon.in",
+            "telemetry.tatacliq.com", "analytics.jiomart.com", "logs.paytm.com",
+            "omtrdc.net", "2o7.net", "demdex.net", "eulerian.net",
+            "wizaly.com", "wt-eu02.net", "keywee.co", "act-on.com", "affex.org"
     );
 
     public enum Decision {
@@ -315,6 +329,13 @@ public class TrackerBlocklist {
      * Evaluates a domain against Zone-A Safe-List, Custom Rules, and the verified Blocklist.
      * Uses parent-suffix traversal (e.g. a.b.c.com -> a.b.c.com, b.c.com, c.com).
      */
+    public boolean isCanaryBypassDomain(String rawDomain) {
+        String domain = normalize(rawDomain);
+        if (domain.isEmpty()) return false;
+        if (findSuffixMatch(domain, customAllow) != null) return false;
+        return findSuffixMatch(domain, DOH_CANARY_DOMAINS) != null;
+    }
+
     public Evaluation evaluate(String rawDomain) {
         String domain = normalize(rawDomain);
         if (domain.isEmpty()) {

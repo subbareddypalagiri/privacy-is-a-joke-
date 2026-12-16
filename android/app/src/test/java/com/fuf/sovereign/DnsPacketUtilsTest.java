@@ -1,6 +1,8 @@
 package com.fuf.sovereign;
 
 import org.junit.Test;
+import java.io.ByteArrayOutputStream;
+import java.util.List;
 import static org.junit.Assert.*;
 
 public class DnsPacketUtilsTest {
@@ -99,5 +101,58 @@ public class DnsPacketUtilsTest {
         assertEquals(54321, ((reply[22] & 0xFF) << 8) | (reply[23] & 0xFF));
         // Non-zero IPv4 header checksum
         assertTrue((reply[10] != 0) || (reply[11] != 0));
+    }
+
+    @Test
+    public void testBuildNxdomainForCanaryDomain() {
+        byte[] query = buildSampleDnsQuery("use-application-dns.net", DnsPacketUtils.QTYPE_A);
+        DnsPacketUtils.DnsQuestion q = DnsPacketUtils.parseQuestion(query, 0, query.length);
+        assertNotNull(q);
+
+        byte[] resp = DnsPacketUtils.buildNxdomainResponse(query, 0, query.length, q);
+        assertTrue((resp[2] & 0x80) != 0);
+        assertEquals(3, resp[3] & 0x0F); // RCODE = 3 (NXDOMAIN)
+        assertEquals(0, resp[7]);        // ANCOUNT = 0
+    }
+
+    @Test
+    public void testExtractCnameTargetsFromWireResponse() throws Exception {
+        byte[] query = buildSampleDnsQuery("metrics.shop.example", DnsPacketUtils.QTYPE_A);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(query);
+        byte[] pkt = out.toByteArray();
+        // Set QR=1, ANCOUNT=2
+        pkt[2] = (byte) 0x81;
+        pkt[3] = (byte) 0x80;
+        pkt[7] = 0x02;
+
+        ByteArrayOutputStream resp = new ByteArrayOutputStream();
+        resp.write(pkt);
+
+        // Answer 1: pointer 0xC00C -> CNAME -> "edge.criteo.net"
+        byte[] cnameRdata = new byte[] {
+            4, 'e', 'd', 'g', 'e',
+            6, 'c', 'r', 'i', 't', 'e', 'o',
+            3, 'n', 'e', 't',
+            0
+        };
+        resp.write(new byte[] {(byte) 0xC0, 0x0C}); // NAME pointer
+        resp.write(new byte[] {0x00, 0x05});        // TYPE CNAME
+        resp.write(new byte[] {0x00, 0x01});        // CLASS IN
+        resp.write(new byte[] {0x00, 0x00, 0x00, 0x3C}); // TTL
+        resp.write(new byte[] {0x00, (byte) cnameRdata.length});
+        resp.write(cnameRdata);
+
+        // Answer 2: pointer to CNAME target offset -> A -> 1.2.3.4
+        resp.write(new byte[] {(byte) 0xC0, 0x0C});
+        resp.write(new byte[] {0x00, 0x01});        // TYPE A
+        resp.write(new byte[] {0x00, 0x01});
+        resp.write(new byte[] {0x00, 0x00, 0x00, 0x3C});
+        resp.write(new byte[] {0x00, 0x04, 1, 2, 3, 4});
+
+        byte[] fullResp = resp.toByteArray();
+        List<String> targets = DnsPacketUtils.extractCnameTargets(fullResp, 0, fullResp.length);
+        assertEquals(1, targets.size());
+        assertEquals("edge.criteo.net", targets.get(0));
     }
 }

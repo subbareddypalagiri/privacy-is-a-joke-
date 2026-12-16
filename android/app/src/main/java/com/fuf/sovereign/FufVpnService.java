@@ -32,6 +32,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
@@ -458,7 +459,18 @@ public class FufVpnService extends VpnService {
         String domain = (q != null && !q.qName.isEmpty()) ? q.qName : "unknown";
         int qType = q != null ? q.qType : DnsPacketUtils.QTYPE_A;
 
-        TrackerBlocklist.Evaluation eval = getBlocklist(this).evaluate(domain);
+        TrackerBlocklist bl = getBlocklist(this);
+
+        // 0. RFC 8698 DoH & Private Relay Canary Suppression -> strict NXDOMAIN
+        if (bl.isCanaryBypassDomain(domain)) {
+            blockedQueries.incrementAndGet();
+            long elapsed = Math.max(1, System.currentTimeMillis() - startMs);
+            appendLog(domain, "BLOCKED", "DoH Canary (NXDOMAIN)", elapsed);
+            maybeUpdateNotificationAndStats();
+            return DnsPacketUtils.buildNxdomainResponse(pkt, dnsOffset, dnsLen, q);
+        }
+
+        TrackerBlocklist.Evaluation eval = bl.evaluate(domain);
 
         // 1. Block / Sinkhole Trackers locally
         if (eval.isBlocked()) {
@@ -494,6 +506,21 @@ public class FufVpnService extends VpnService {
 
         byte[] upstreamResp = resolveUpstream(dnsQuery);
         long elapsed = Math.max(1, System.currentTimeMillis() - startMs);
+
+        // 3b. Wire-level CNAME Uncloaking: inspect canonical targets returned by upstream DNS
+        if (eval.decision != TrackerBlocklist.Decision.BANK_SAFE
+                && upstreamResp != null && upstreamResp.length >= 12) {
+            List<String> cnames = DnsPacketUtils.extractCnameTargets(upstreamResp, 0, upstreamResp.length);
+            for (String cnameTarget : cnames) {
+                TrackerBlocklist.Evaluation cnameEval = bl.evaluate(cnameTarget);
+                if (cnameEval.isBlocked()) {
+                    blockedQueries.incrementAndGet();
+                    appendLog(domain + " -> " + cnameTarget, "BLOCKED", "CNAME Uncloaked", elapsed);
+                    maybeUpdateNotificationAndStats();
+                    return DnsPacketUtils.buildSinkholeResponse(pkt, dnsOffset, dnsLen, q);
+                }
+            }
+        }
 
         if (upstreamResp != null && upstreamResp.length >= 12) {
             dnsCache.put(cacheKey, new CacheItem(upstreamResp, System.currentTimeMillis() + CACHE_TTL_MS));

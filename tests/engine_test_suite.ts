@@ -630,6 +630,58 @@ async function runTestSuite() {
   const stopResult = await NativeVpnBridge.stop();
   assert(stopResult.success && !stopResult.active, 'Stops on-device VpnService cleanly without lingering tunnels');
 
+  // 47. Wire-Level CNAME Uncloaking & DoH Canary NXDOMAIN Suppression
+  console.log('\n47. Wire-Level CNAME Uncloaking & DoH Canary NXDOMAIN Suppression:');
+  const { extractCnameTargetsFromWire } = await import('../src/core/cname_uncloaker');
+  const { ProductionDnsEngine } = await import('../src/daemon/dns_engine');
+
+  const encodeName = (domain: string): Buffer => {
+    const parts = domain.split('.');
+    const chunks: Buffer[] = [];
+    for (const p of parts) {
+      const b = Buffer.from(p, 'ascii');
+      chunks.push(Buffer.from([b.length]), b);
+    }
+    chunks.push(Buffer.from([0x00]));
+    return Buffer.concat(chunks);
+  };
+
+  // Construct synthetic upstream response with CNAME -> t1.omtrdc.net
+  const qNameBuf = encodeName('metrics.shop.example');
+  const hdr = Buffer.alloc(12);
+  hdr.writeUInt16BE(0x4242, 0);
+  hdr.writeUInt16BE(0x8180, 2);
+  hdr.writeUInt16BE(1, 4); // QDCOUNT
+  hdr.writeUInt16BE(1, 6); // ANCOUNT
+  const qTail = Buffer.from([0x00, 0x01, 0x00, 0x01]);
+  const rdata = encodeName('t1.omtrdc.net');
+  const rrHdr = Buffer.alloc(12);
+  rrHdr.writeUInt16BE(0xc00c, 0);
+  rrHdr.writeUInt16BE(5, 2); // CNAME
+  rrHdr.writeUInt16BE(1, 4);
+  rrHdr.writeUInt32BE(60, 6);
+  rrHdr.writeUInt16BE(rdata.length, 10);
+  const wireCnamePacket = Buffer.concat([hdr, qNameBuf, qTail, rrHdr, rdata]);
+
+  const extractedCnames = extractCnameTargetsFromWire(wireCnamePacket);
+  assert(extractedCnames.length === 1 && extractedCnames[0] === 't1.omtrdc.net', 'Decodes canonical CNAME RR targets from upstream DNS wire response');
+
+  const cnameChecker = new CnameUncloaker(new ProductionRadixTrie());
+  assert(cnameChecker.isCloakedTracker(extractedCnames[0]), 'Flags decoded CNAME target t1.omtrdc.net as disguised Adobe telemetry');
+  assert(cnameChecker.isCloakedTracker('trk.demdex.net'), 'Flags newly added demdex.net CNAME target');
+
+  // Verify canary DoH bypass query returns strict RFC 8698 NXDOMAIN (RCODE=3, ANCOUNT=0)
+  const canaryQ = encodeName('use-application-dns.net');
+  const canaryHdr = Buffer.alloc(12);
+  canaryHdr.writeUInt16BE(0x55aa, 0);
+  canaryHdr.writeUInt16BE(0x0100, 2);
+  canaryHdr.writeUInt16BE(1, 4);
+  const canaryPacket = Buffer.concat([canaryHdr, canaryQ, Buffer.from([0x00, 0x01, 0x00, 0x01])]);
+  const dnsEngine = new ProductionDnsEngine(53599);
+  const canaryResp = await dnsEngine.resolveWireQuery(canaryPacket);
+  assert((canaryResp[3] & 0x0f) === 3, 'Returns strict NXDOMAIN (RCODE=3) for use-application-dns.net DoH canary');
+  assert(canaryResp.readUInt16BE(6) === 0, 'Canary NXDOMAIN response carries 0 answer records');
+
   console.log('\n========================================================');
   console.log(`📊 FUF 45-VECTOR COMPLETE ICEBERG SOVEREIGN AUDIT: ${passed} PASSED | ${failed} FAILED`);
   console.log('========================================================\n');

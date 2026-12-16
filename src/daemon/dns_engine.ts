@@ -10,7 +10,7 @@ import { ThreatFeedSyncer } from '../core/threat_feed_syncer';
 import { MultiUpstreamDoh } from '../core/multi_upstream_doh';
 import { BankRouter } from '../core/bank_router';
 import { DeepAiGraphPoisoner } from '../core/ai_graph_poisoner';
-import { CnameUncloaker } from '../core/cname_uncloaker';
+import { CnameUncloaker, extractCnameTargetsFromWire, readDnsWireName } from '../core/cname_uncloaker';
 import { IndustrialDnsCache } from '../core/dns_cache';
 import { ECHSynthesizer } from '../core/ech_synthesizer';
 import { ProductionRadixTrie } from '../core/radix_trie';
@@ -52,6 +52,12 @@ export class ProductionDnsEngine {
   public deepLinkSanitizer = new DeepLinkSanitizer();
   public payloadInspector = new DeepPayloadInspector();
   public chameleon = new ChameleonGhostEngine();
+
+  private static readonly DOH_CANARY_DOMAINS = new Set([
+    'use-application-dns.net',
+    'mask.icloud.com',
+    'mask-h2.icloud.com'
+  ]);
 
   private totalQueries: number = 0;
   private blockedQueries: number = 0;
@@ -173,6 +179,13 @@ export class ProductionDnsEngine {
       } catch (e) {}
     }
 
+    // 0b. RFC 8698 Browser / OS DoH Canary Suppression -> strict NXDOMAIN
+    if (this.isCanaryDomain(domain)) {
+      this.blockedQueries += 1;
+      this.recordSecurityEvent(domain, 'BLOCKED_ADTECH', 'ZONE_SINKHOLE', Date.now() - start, 'DOH_CANARY_NXDOMAIN');
+      return this.createNxdomainResponse(msg);
+    }
+
     // 1. In-Memory Sub-Millisecond Cache Check (< 0.05ms)
     const cachedPacket = this.cache.get(domain, txId);
     if (cachedPacket) {
@@ -184,7 +197,7 @@ export class ProductionDnsEngine {
     // 2. Zone A Banking & Govt Whitelist (100% Uninterrupted Safe Route)
     if (this.bankRouter.isBankOrGovt(domain)) {
       this.recordSecurityEvent(domain, 'BANKING_SAFE_ROUTE', 'ZONE_A_FINANCIAL', Date.now() - start);
-      return this.forwardMultiDohDirect(msg, domain, start);
+      return this.forwardMultiDohDirect(msg, domain, start, true);
     }
 
     // Military Vector 23: Anti-Pegasus Zero-Click Spyware & C2 Quarantine
@@ -246,9 +259,23 @@ export class ProductionDnsEngine {
     return this.forwardMultiDohDirect(msg, domain, start);
   }
 
-  private async forwardMultiDohDirect(msg: Buffer, domain: string, start: number): Promise<Buffer> {
+  private async forwardMultiDohDirect(msg: Buffer, domain: string, start: number, isBankSafe: boolean = false): Promise<Buffer> {
     try {
       const { response, upstream, latencyMs } = await this.multiDoh.resolve(msg);
+
+      // Wire-level CNAME Uncloaking: inspect canonical targets returned by upstream resolver
+      if (!isBankSafe) {
+        const cnames = extractCnameTargetsFromWire(response);
+        for (const cname of cnames) {
+          if (this.dynamicFilter.isBlocked(cname) || this.cnameUncloaker.isCloakedTracker(cname)) {
+            this.blockedQueries += 1;
+            this.cnameUncloaked += 1;
+            this.recordSecurityEvent(domain, 'BLOCKED_CNAME_CLOAK', 'ZONE_SINKHOLE', Date.now() - start, `CNAME -> ${cname}`);
+            return this.createSinkholeResponse(msg);
+          }
+        }
+      }
+
       this.forwardedQueries += 1;
       this.cache.set(domain, response, 300, upstream, latencyMs);
       this.recordSecurityEvent(domain, 'FORWARDED_DOH', 'ZONE_B_ENCRYPTED', Date.now() - start, upstream);
@@ -256,6 +283,16 @@ export class ProductionDnsEngine {
     } catch (err) {
       return this.createSinkholeResponse(msg);
     }
+  }
+
+  private isCanaryDomain(domain: string): boolean {
+    const clean = domain.toLowerCase().trim();
+    for (const canary of ProductionDnsEngine.DOH_CANARY_DOMAINS) {
+      if (clean === canary || clean.endsWith('.' + canary)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async handleQuery(msg: Buffer, rinfo: dgram.RemoteInfo) {
@@ -311,30 +348,27 @@ export class ProductionDnsEngine {
 
   private extractQueryDetails(packet: Buffer): { domain: string; qType: number } {
     try {
-      let offset = 12;
-      const parts: string[] = [];
-      while (offset < packet.length) {
-        const len = packet[offset];
-        if (len === 0) {
-          offset += 1;
-          break;
-        }
-        offset += 1;
-        parts.push(packet.subarray(offset, offset + len).toString('ascii'));
-        offset += len;
-      }
-      const domain = parts.join('.');
+      const read = readDnsWireName(packet, 12);
+      if (!read) return { domain: '', qType: 1 };
       let qType = 1; // Default Type A
-      if (offset + 1 < packet.length) {
-        qType = packet.readUInt16BE(offset);
+      if (read.nextOffset + 1 < packet.length) {
+        qType = packet.readUInt16BE(read.nextOffset);
       }
-      return { domain, qType };
+      return { domain: read.name, qType };
     } catch (e) {
       return { domain: '', qType: 1 };
     }
   }
 
+  private createNxdomainResponse(query: Buffer): Buffer {
+    return this.buildSyntheticResponse(query, 3, false);
+  }
+
   private createSinkholeResponse(query: Buffer): Buffer {
+    return this.buildSyntheticResponse(query, 0, true);
+  }
+
+  private buildSyntheticResponse(query: Buffer, rcode: number, includeNullA: boolean): Buffer {
     if (query.length < 12) {
       return Buffer.from([0x00, 0x00, 0x81, 0x83, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
     }
@@ -349,19 +383,22 @@ export class ProductionDnsEngine {
     if (offset > query.length) {
       const resp = Buffer.from(query);
       resp[2] = 0x81;
-      resp[3] = 0x80;
+      resp[3] = 0x80 | (rcode & 0x0f);
       return resp;
     }
 
     const header = Buffer.alloc(12);
     header.writeUInt16BE(query.readUInt16BE(0), 0); // Preserved Transaction ID
-    header.writeUInt16BE(0x8180, 2); // Response, Recursion Available, NoError
+    header.writeUInt16BE(0x8180 | (rcode & 0x0f), 2);
     header.writeUInt16BE(1, 4);      // QDCOUNT: 1
-    header.writeUInt16BE(1, 6);      // ANCOUNT: 1 (One Sinkhole Answer)
+    header.writeUInt16BE(includeNullA ? 1 : 0, 6);
     header.writeUInt16BE(0, 8);      // NSCOUNT: 0
     header.writeUInt16BE(0, 10);     // ARCOUNT: 0
 
     const question = query.subarray(12, offset);
+    if (!includeNullA) {
+      return Buffer.concat([header, question]);
+    }
 
     // RFC 1035 A Record pointing to 0.0.0.0
     const answer = Buffer.from([

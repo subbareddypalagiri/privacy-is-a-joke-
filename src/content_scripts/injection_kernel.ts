@@ -1,11 +1,14 @@
+import { initAntiTamper, disguiseAsNative } from '../kernel/anti_tamper';
+import { DualZoneRouter } from '../kernel/dual_zone_router';
+
 /**
- * FUF Autonomous Cognitive Injection Kernel (v4.0 God-Tier 13-Vector Fortress)
+ * FUF Autonomous Cognitive Injection Kernel (v4.0 God-Tier Multi-Vector Fortress)
  * Injected at document_start (RUN_AT_START) in MAIN world execution context.
  * Complete Coverage:
  *  1. WebRTC Local & Public IP Leakage Sanitizer
  *  2. Chrome Topics API & Ad Auction Nullifier
  *  3. Hardware Specs Normalization (RAM, CPU, Battery, Touch)
- *  4. Canvas & WebGL Micro-Jitter Randomizer
+ *  4. Canvas, OffscreenCanvas & WebGL Micro-Jitter Randomizer
  *  5. AudioContext Acoustic Signature Disperser
  *  6. Sub-Pixel Font Metrics Quantizer (measureText)
  *  7. Media Devices Enumeration Normalizer (enumerateDevices)
@@ -14,7 +17,7 @@
  *  10. High-Resolution Timer Clamping (performance.now Spectre defense)
  *  11. Sensor & Ambient Light API Nullification
  *  12. BroadcastChannel & Cross-Origin Storage Leakage Isolator
- *  13. Dynamic Link Clickstream De-Parametrization
+ *  13. Dynamic Link Clickstream De-Parametrization & sendBeacon Exfiltration Cut
  */
 
 (function () {
@@ -24,7 +27,29 @@
   if ((window as any).__fuf_FORTRESS_ACTIVE__) return;
   (window as any).__fuf_FORTRESS_ACTIVE__ = true;
 
-  console.log('[FUF Fortress] 🛡️ 13-Vector God-Tier Sovereign Armor Engaged');
+  const hostname = (window.location && window.location.hostname) || '';
+  const zoneRouter = new DualZoneRouter();
+  const activeZone = zoneRouter.getZoneForHost(hostname);
+
+  try {
+    window.postMessage(
+      {
+        source: 'fuf_KERNEL',
+        type: 'ZONE_DETECTED',
+        payload: { hostname, zone: activeZone },
+      },
+      '*'
+    );
+  } catch (e) {}
+
+  // Strict Zone-A Banking, UPI & Government Safe-Pass: zero JS/DOM interference
+  if (activeZone === 'TRUSTED') {
+    console.log(`[FUF Fortress] Zone A Trusted Origin (${hostname}) — Clean Pass-Through Active`);
+    return;
+  }
+
+  initAntiTamper();
+  console.log('[FUF Fortress] 🛡️ Multi-Vector Sovereign Anti-Tracking & Fingerprinting Armor Engaged');
 
   // =========================================================================
   // VECTOR 1: WebRTC Real IP Leakage Sanitizer
@@ -120,38 +145,75 @@
   } catch (e) {}
 
   // =========================================================================
-  // VECTOR 4: Canvas & WebGL 3D GPU Shader Micro-Jitter Randomizer
+  // VECTOR 4: Canvas, OffscreenCanvas & WebGL 3D GPU Shader Micro-Jitter
   // =========================================================================
   try {
-    // 1. 2D Canvas Micro-Noise
-    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-    HTMLCanvasElement.prototype.toDataURL = function (...args) {
-      try {
-        const ctx = this.getContext('2d');
-        if (ctx && this.width > 16 && this.height > 16) {
-          const imgData = ctx.getImageData(0, 0, Math.min(this.width, 32), Math.min(this.height, 32));
-          const idx = (Math.floor(Math.random() * 10) * 4);
-          imgData.data[idx] = (imgData.data[idx] ^ 1);
-          ctx.putImageData(imgData, 0, 0);
-        }
-      } catch (e) {}
-      return origToDataURL.apply(this, args);
+    const applyDeterministicCanvasNoise = (ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number) => {
+      const sampleW = Math.min(w, 32);
+      const sampleH = Math.min(h, 32);
+      const imgData = ctx.getImageData(0, 0, sampleW, sampleH);
+      if (imgData && imgData.data && imgData.data.length >= 4) {
+        const idx = Math.floor(Math.random() * Math.min(10, Math.floor(imgData.data.length / 4))) * 4;
+        imgData.data[idx] = imgData.data[idx] ^ 1;
+        ctx.putImageData(imgData, 0, 0);
+      }
     };
 
+    // 1. 2D Canvas Non-Destructive Clone Farbling (never mutates visible on-screen canvas)
+    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = disguiseAsNative(function (this: HTMLCanvasElement, ...args: any[]) {
+      try {
+        if (this.width > 16 && this.height > 16) {
+          const clone = document.createElement('canvas');
+          clone.width = this.width;
+          clone.height = this.height;
+          const cloneCtx = clone.getContext('2d');
+          if (cloneCtx) {
+            cloneCtx.drawImage(this, 0, 0);
+            applyDeterministicCanvasNoise(cloneCtx, clone.width, clone.height);
+            return origToDataURL.apply(clone, args as any);
+          }
+        }
+      } catch (e) {}
+      return origToDataURL.apply(this, args as any);
+    }, 'toDataURL');
+
+    // 1b. OffscreenCanvas Protection (defeats offscreen canvas fingerprinting)
+    if (typeof (window as any).OffscreenCanvas === 'function') {
+      const OrigOffscreen = (window as any).OffscreenCanvas;
+      const origConvertToBlob = OrigOffscreen.prototype?.convertToBlob;
+      if (typeof origConvertToBlob === 'function') {
+        OrigOffscreen.prototype.convertToBlob = disguiseAsNative(function (this: any, ...args: any[]) {
+          try {
+            if (this.width > 16 && this.height > 16) {
+              const clone = new OrigOffscreen(this.width, this.height);
+              const cloneCtx = clone.getContext('2d');
+              if (cloneCtx) {
+                cloneCtx.drawImage(this, 0, 0);
+                applyDeterministicCanvasNoise(cloneCtx, clone.width, clone.height);
+                return origConvertToBlob.apply(clone, args);
+              }
+            }
+          } catch (e) {}
+          return origConvertToBlob.apply(this, args);
+        }, 'convertToBlob');
+      }
+    }
+
     const origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
-    CanvasRenderingContext2D.prototype.getImageData = function (sx, sy, sw, sh, ...args) {
-      const res = origGetImageData.call(this, sx, sy, sw, sh, ...args);
+    CanvasRenderingContext2D.prototype.getImageData = disguiseAsNative(function (this: any, sx: number, sy: number, sw: number, sh: number, ...args: any[]) {
+      const res = origGetImageData.apply(this, [sx, sy, sw, sh, ...args] as any);
       if (res && res.data && res.data.length > 4) {
         res.data[0] = (res.data[0] ^ 1);
       }
       return res;
-    };
+    }, 'getImageData');
 
     // 2. WebGL 3D GPU Vendor & Renderer Normalization (Anti-GPU Fingerprinting)
     const patchWebGL = (proto: any) => {
       if (!proto) return;
       const origGetParameter = proto.getParameter;
-      proto.getParameter = function (param: number) {
+      proto.getParameter = disguiseAsNative(function (this: any, param: number) {
         // UNMASKED_VENDOR_WEBGL (37445 / 0x9245)
         if (param === 37445) return 'Google Inc. (Intel)';
         // UNMASKED_RENDERER_WEBGL (37446 / 0x9246)
@@ -161,11 +223,11 @@
         // RENDERER (7937 / 0x1F01)
         if (param === 7937) return 'WebKit WebGL';
         return origGetParameter.call(this, param);
-      };
+      }, 'getParameter');
 
       const origGetShaderPrecisionFormat = proto.getShaderPrecisionFormat;
       if (origGetShaderPrecisionFormat) {
-        proto.getShaderPrecisionFormat = function (shaderType: number, precisionType: number) {
+        proto.getShaderPrecisionFormat = disguiseAsNative(function (this: any, shaderType: number, precisionType: number) {
           const res = origGetShaderPrecisionFormat.call(this, shaderType, precisionType);
           if (res) {
             return {
@@ -175,7 +237,7 @@
             };
           }
           return res;
-        };
+        }, 'getShaderPrecisionFormat');
       }
     };
 
@@ -658,63 +720,147 @@
   } catch (e) {}
 
   // =========================================================================
-  // VECTOR 19: Deep In-Page HTTP/HTTPS Subpath Telemetry Interceptor (Gap 2)
-  // Intercepts window.fetch and XMLHttpRequest to sanitize outgoing JSON telemetry
-  // targeting evasive first-party subpaths (/api/telemetry, /clickstream, /event_proxy)
-  // BEFORE the browser encrypts the packet over TLS!
+  // VECTOR 19: Deep In-Page HTTP/HTTPS & sendBeacon Telemetry Interceptor
+  // Intercepts navigator.sendBeacon, window.fetch, and XMLHttpRequest to block
+  // tracker beacons and strip hardware/fingerprint fields before TLS egress.
   // =========================================================================
-  try {
-    const SUSPICIOUS_SUBPATHS = [
-      '/api/telemetry',
-      '/api/events',
-      '/api/v1/events',
-      '/api/v2/events',
-      '/clickstream',
-      '/event_proxy',
-      '/analytics/collect',
-      '/telemetry',
-      '/track',
-      '/collect'
-    ];
+  const SUSPICIOUS_SUBPATHS = [
+    '/api/telemetry',
+    '/api/events',
+    '/api/v1/events',
+    '/api/v2/events',
+    '/clickstream',
+    '/event_proxy',
+    '/analytics/collect',
+    '/telemetry',
+    '/gen_204',
+    '/tr/p',
+    '/ad_impression',
+    '/app_events',
+    '/metrics',
+    '/beacon',
+    '/log_event',
+    '/track',
+    '/collect'
+  ];
 
-    const SENSITIVE_HARDWARE_FIELDS = [
-      'device_fingerprint',
-      'screen_width',
-      'screen_height',
-      'screen_resolution',
-      'battery_level',
-      'canvas_hash',
-      'webgl_vendor',
-      'audio_fingerprint',
-      'hardware_concurrency',
-      'device_memory',
-      'user_agent_raw'
-    ];
+  const KNOWN_BEACON_TRACKER_HOSTS = [
+    'google-analytics.com',
+    'googletagmanager.com',
+    'doubleclick.net',
+    'googlesyndication.com',
+    'pixel.facebook.com',
+    'an.facebook.com',
+    'connect.facebook.net',
+    'criteo.com',
+    'criteo.net',
+    'appsflyer.com',
+    'adjust.com',
+    'branch.io',
+    'clarity.ms',
+    'hotjar.com',
+    'analytics.tiktok.com',
+    'mixpanel.com',
+    'amplitude.com',
+    'segment.io',
+    'analytics.flipkart.com',
+    'telemetry.flipkart.com',
+    't.meesho.com',
+    'collect.myntra.com',
+    'track.swiggy.com',
+    'data.zomato.com',
+    'telemetry.amazon.in'
+  ];
 
-    const sanitizePayload = (bodyStr: string): string => {
-      try {
-        const parsed = JSON.parse(bodyStr);
-        if (typeof parsed === 'object' && parsed !== null) {
-          let stripped = false;
-          for (const field of SENSITIVE_HARDWARE_FIELDS) {
-            if (field in parsed) {
-              delete parsed[field];
-              stripped = true;
-            }
-          }
-          if (stripped) {
-            parsed._fuf_sovereignty_proof = 'PAYLOAD_ATTRIBUTES_PURGED_IN_PAGE';
-            return JSON.stringify(parsed);
+  const SENSITIVE_HARDWARE_FIELDS = [
+    'device_fingerprint',
+    'screen_width',
+    'screen_height',
+    'screen_resolution',
+    'battery_level',
+    'canvas_hash',
+    'webgl_vendor',
+    'audio_fingerprint',
+    'hardware_concurrency',
+    'device_memory',
+    'user_agent_raw'
+  ];
+
+  const isTelemetryUrl = (urlStr: string): boolean => {
+    const lower = urlStr.toLowerCase();
+    return SUSPICIOUS_SUBPATHS.some((sub) => lower.includes(sub));
+  };
+
+  const isExternalBeaconTracker = (urlStr: string): boolean => {
+    try {
+      const parsed = new URL(urlStr, window.location.origin);
+      const host = parsed.hostname.toLowerCase();
+      if (KNOWN_BEACON_TRACKER_HOSTS.some((h) => host === h || host.endsWith('.' + h))) {
+        return true;
+      }
+      const p = parsed.pathname.toLowerCase();
+      return p.includes('/gen_204') || p.includes('/app_events') || p.includes('/ad_impression');
+    } catch (e) {
+      return false;
+    }
+  };
+
+  const sanitizePayload = (bodyStr: string): string => {
+    try {
+      const parsed = JSON.parse(bodyStr);
+      if (typeof parsed === 'object' && parsed !== null) {
+        let stripped = false;
+        for (const field of SENSITIVE_HARDWARE_FIELDS) {
+          if (field in parsed) {
+            delete parsed[field];
+            stripped = true;
           }
         }
-      } catch (e) {}
-      return bodyStr;
-    };
+        if (stripped) {
+          parsed._fuf_sovereignty_proof = 'PAYLOAD_ATTRIBUTES_PURGED_IN_PAGE';
+          return JSON.stringify(parsed);
+        }
+      }
+    } catch (e) {}
+    return bodyStr;
+  };
+
+  try {
+    // 0. Intercept navigator.sendBeacon (used on click/unload to evade fetch hooks)
+    if (navigator && typeof navigator.sendBeacon === 'function') {
+      const origSendBeacon = navigator.sendBeacon.bind(navigator);
+      navigator.sendBeacon = disguiseAsNative(function (url: string | URL, data?: BodyInit | null): boolean {
+        const urlStr = typeof url === 'string' ? url : url.toString();
+        if (isExternalBeaconTracker(urlStr)) {
+          try {
+            window.postMessage(
+              {
+                source: 'fuf_KERNEL',
+                type: 'LOG_EVENT',
+                payload: {
+                  id: 'ev_' + Math.random().toString(36).slice(2, 11),
+                  timestamp: Date.now(),
+                  type: 'TRACKER_BLOCKED',
+                  domain: urlStr.slice(0, 80),
+                  details: 'Blocked outbound navigator.sendBeacon tracker exfiltration',
+                },
+              },
+              '*'
+            );
+          } catch (e) {}
+          return true; // Drop silently without forcing sync XHR fallback
+        }
+        if (isTelemetryUrl(urlStr) && typeof data === 'string') {
+          data = sanitizePayload(data);
+        }
+        return origSendBeacon(url, data as any);
+      }, 'sendBeacon');
+    }
 
     // 1. Intercept window.fetch
     if (typeof window.fetch === 'function') {
       const origFetch = window.fetch;
-      window.fetch = function (input: RequestInfo | URL, init?: RequestInit) {
+      window.fetch = disguiseAsNative(function (this: any, input: RequestInfo | URL, init?: RequestInit) {
         let urlStr = '';
         if (typeof input === 'string') {
           urlStr = input;
@@ -724,14 +870,12 @@
           urlStr = input.url;
         }
 
-        const isSubpathTelemetry = SUSPICIOUS_SUBPATHS.some(sub => urlStr.includes(sub));
-
-        if (isSubpathTelemetry && init && init.body && typeof init.body === 'string') {
+        if (isTelemetryUrl(urlStr) && init && init.body && typeof init.body === 'string') {
           init.body = sanitizePayload(init.body);
         }
 
         return origFetch.call(this, input, init);
-      };
+      }, 'fetch');
     }
 
     // 2. Intercept XMLHttpRequest
@@ -739,21 +883,19 @@
       const origOpen = XMLHttpRequest.prototype.open;
       const origSend = XMLHttpRequest.prototype.send;
 
-      XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...rest: any[]) {
-        (this as any).__fuf_req_url__ = typeof url === 'string' ? url : url.toString();
+      XMLHttpRequest.prototype.open = disguiseAsNative(function (this: any, method: string, url: string | URL, ...rest: any[]) {
+        this.__fuf_req_url__ = typeof url === 'string' ? url : url.toString();
         return origOpen.apply(this, [method, url, ...rest] as any);
-      };
+      }, 'open');
 
-      XMLHttpRequest.prototype.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
-        const reqUrl = (this as any).__fuf_req_url__ || '';
-        const isSubpathTelemetry = SUSPICIOUS_SUBPATHS.some(sub => reqUrl.includes(sub));
-
-        if (isSubpathTelemetry && typeof body === 'string') {
+      XMLHttpRequest.prototype.send = disguiseAsNative(function (this: any, body?: Document | XMLHttpRequestBodyInit | null) {
+        const reqUrl = this.__fuf_req_url__ || '';
+        if (isTelemetryUrl(reqUrl) && typeof body === 'string') {
           body = sanitizePayload(body);
         }
 
         return origSend.call(this, body as any);
-      };
+      }, 'send');
     }
   } catch (e) {}
 
@@ -767,33 +909,20 @@
       const OrigWebSocket = window.WebSocket;
       const WS_TRACKER_PATTERNS = ['telemetry', 'clickstream', 'analytics', 'event_stream', 'metric', 'logger'];
 
-      const PatchedWebSocket = function (url: string | URL, protocols?: string | string[]) {
+      const PatchedWebSocket: any = disguiseAsNative(function (url: string | URL, protocols?: string | string[]) {
         const urlStr = typeof url === 'string' ? url : url.toString();
         const ws = new OrigWebSocket(url, protocols);
 
         const origSend = ws.send.bind(ws);
-        ws.send = function (data: any) {
-          if (typeof data === 'string') {
-            const isSuspicious = WS_TRACKER_PATTERNS.some(p => urlStr.includes(p));
-            if (isSuspicious) {
-              try {
-                const parsed = JSON.parse(data);
-                if (typeof parsed === 'object' && parsed !== null) {
-                  delete parsed.device_fingerprint;
-                  delete parsed.canvas_hash;
-                  delete parsed.screen_width;
-                  delete parsed.screen_height;
-                  parsed._fuf_ws_shield = 'WEBSOCKET_TELEMETRY_NEUTRALIZED';
-                  data = JSON.stringify(parsed);
-                }
-              } catch (e) {}
-            }
+        ws.send = disguiseAsNative(function (data: any) {
+          if (typeof data === 'string' && WS_TRACKER_PATTERNS.some((p) => urlStr.includes(p))) {
+            data = sanitizePayload(data);
           }
           return origSend(data);
-        };
+        }, 'send');
 
         return ws;
-      };
+      }, 'WebSocket');
 
       PatchedWebSocket.prototype = OrigWebSocket.prototype;
       PatchedWebSocket.CONNECTING = OrigWebSocket.CONNECTING;

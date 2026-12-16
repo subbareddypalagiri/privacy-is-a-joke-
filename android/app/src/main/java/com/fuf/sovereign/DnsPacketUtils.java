@@ -1,11 +1,13 @@
 package com.fuf.sovereign;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * Low-level IPv4 / IPv6 / UDP / DNS Wire Protocol Parser & Builder.
- * Handles real kernel TUN packet headers, RFC 1035 DNS QNAME decoding,
- * sinkhole response synthesis (0.0.0.0 / :: / NODATA), and exact IP/UDP checksums.
+ * Handles real kernel TUN packet headers, RFC 1035 DNS QNAME/CNAME decoding,
+ * sinkhole/NXDOMAIN response synthesis, and exact IP/UDP checksums.
  */
 public final class DnsPacketUtils {
 
@@ -14,6 +16,16 @@ public final class DnsPacketUtils {
     public static final int QTYPE_AAAA = 28;
     public static final int QTYPE_SVCB = 64;
     public static final int QTYPE_HTTPS = 65;
+
+    private static final class NameReadResult {
+        final String name;
+        final int nextPos;
+
+        NameReadResult(String name, int nextPos) {
+            this.name = name;
+            this.nextPos = nextPos;
+        }
+    }
 
     public static class DnsQuestion {
         public final String qName;
@@ -31,20 +43,8 @@ public final class DnsPacketUtils {
 
     private DnsPacketUtils() {}
 
-    /**
-     * Parses the Question section of a raw DNS query packet (RFC 1035).
-     */
-    public static DnsQuestion parseQuestion(byte[] dns, int offset, int length) {
-        if (dns == null || length < 12 || offset + 12 > dns.length) {
-            return null;
-        }
-        int end = offset + length;
-        int qdCount = ((dns[offset + 4] & 0xFF) << 8) | (dns[offset + 5] & 0xFF);
-        if (qdCount < 1) {
-            return null;
-        }
-
-        int pos = offset + 12;
+    private static NameReadResult readDnsName(byte[] dns, int baseOffset, int end, int startPos) {
+        int pos = startPos;
         StringBuilder name = new StringBuilder();
         int jumps = 0;
         int returnPos = -1;
@@ -58,10 +58,11 @@ public final class DnsPacketUtils {
             if ((labelLen & 0xC0) == 0xC0) {
                 if (pos + 1 >= end) return null;
                 int pointer = ((labelLen & 0x3F) << 8) | (dns[pos + 1] & 0xFF);
+                if (baseOffset + pointer >= end) return null;
                 if (returnPos == -1) {
                     returnPos = pos + 2;
                 }
-                pos = offset + pointer;
+                pos = baseOffset + pointer;
                 jumps++;
                 continue;
             }
@@ -81,18 +82,86 @@ public final class DnsPacketUtils {
             pos += labelLen;
         }
 
-        if (returnPos != -1) {
-            pos = returnPos;
+        if (jumps >= 16) {
+            return null;
         }
-        if (pos + 4 > end) {
+        int nextPos = (returnPos != -1) ? returnPos : pos;
+        return new NameReadResult(name.toString().toLowerCase(Locale.ROOT), nextPos);
+    }
+
+    /**
+     * Parses the Question section of a raw DNS query packet (RFC 1035).
+     */
+    public static DnsQuestion parseQuestion(byte[] dns, int offset, int length) {
+        if (dns == null || length < 12 || offset + 12 > dns.length) {
+            return null;
+        }
+        int end = Math.min(dns.length, offset + length);
+        int qdCount = ((dns[offset + 4] & 0xFF) << 8) | (dns[offset + 5] & 0xFF);
+        if (qdCount < 1) {
             return null;
         }
 
+        NameReadResult read = readDnsName(dns, offset, end, offset + 12);
+        if (read == null || read.nextPos + 4 > end) {
+            return null;
+        }
+
+        int pos = read.nextPos;
         int qType = ((dns[pos] & 0xFF) << 8) | (dns[pos + 1] & 0xFF);
         int qClass = ((dns[pos + 2] & 0xFF) << 8) | (dns[pos + 3] & 0xFF);
         int questionEndOffset = (pos + 4) - offset;
 
-        return new DnsQuestion(name.toString().toLowerCase(Locale.ROOT), qType, qClass, questionEndOffset);
+        return new DnsQuestion(read.name, qType, qClass, questionEndOffset);
+    }
+
+    /**
+     * Extracts all canonical CNAME target domains from an upstream DNS response's Answer section.
+     * Used to detect disguised first-party trackers (CNAME cloaking).
+     */
+    public static List<String> extractCnameTargets(byte[] dns, int offset, int length) {
+        List<String> cnames = new ArrayList<>();
+        if (dns == null || length < 12 || offset + 12 > dns.length) {
+            return cnames;
+        }
+        int end = Math.min(dns.length, offset + length);
+        int qdCount = ((dns[offset + 4] & 0xFF) << 8) | (dns[offset + 5] & 0xFF);
+        int anCount = ((dns[offset + 6] & 0xFF) << 8) | (dns[offset + 7] & 0xFF);
+        if (anCount <= 0) {
+            return cnames;
+        }
+
+        int pos = offset + 12;
+        for (int i = 0; i < qdCount; i++) {
+            NameReadResult qRead = readDnsName(dns, offset, end, pos);
+            if (qRead == null || qRead.nextPos + 4 > end) {
+                return cnames;
+            }
+            pos = qRead.nextPos + 4;
+        }
+
+        for (int i = 0; i < anCount && pos < end; i++) {
+            NameReadResult rrName = readDnsName(dns, offset, end, pos);
+            if (rrName == null || rrName.nextPos + 10 > end) {
+                break;
+            }
+            pos = rrName.nextPos;
+            int rrType = ((dns[pos] & 0xFF) << 8) | (dns[pos + 1] & 0xFF);
+            int rdLength = ((dns[pos + 8] & 0xFF) << 8) | (dns[pos + 9] & 0xFF);
+            int rdataStart = pos + 10;
+            int rdataEnd = rdataStart + rdLength;
+            if (rdataEnd > end) {
+                break;
+            }
+            if (rrType == QTYPE_CNAME) {
+                NameReadResult target = readDnsName(dns, offset, rdataEnd, rdataStart);
+                if (target != null && !target.name.isEmpty()) {
+                    cnames.add(target.name);
+                }
+            }
+            pos = rdataEnd;
+        }
+        return cnames;
     }
 
     /**
@@ -102,12 +171,24 @@ public final class DnsPacketUtils {
      * - Other types (e.g. HTTPS/SVCB) -> NOERROR with 0 answers (NODATA)
      */
     public static byte[] buildSinkholeResponse(byte[] dnsQuery, int dnsOffset, int dnsLength, DnsQuestion question) {
+        return buildSyntheticResponse(dnsQuery, dnsOffset, dnsLength, question, 0, true);
+    }
+
+    /**
+     * Synthesizes a valid RFC 1035 NXDOMAIN (RCODE=3) response, used for DoH canary suppression.
+     */
+    public static byte[] buildNxdomainResponse(byte[] dnsQuery, int dnsOffset, int dnsLength, DnsQuestion question) {
+        return buildSyntheticResponse(dnsQuery, dnsOffset, dnsLength, question, 3, false);
+    }
+
+    private static byte[] buildSyntheticResponse(
+            byte[] dnsQuery, int dnsOffset, int dnsLength, DnsQuestion question, int rcode, boolean includeNullIp) {
         int qEnd = Math.min(dnsLength, question != null ? question.questionEndOffset : dnsLength);
         int qType = question != null ? question.qType : QTYPE_A;
         int qClass = question != null ? question.qClass : 1;
 
-        boolean answerA = (qType == QTYPE_A && qClass == 1 && qEnd >= 17);
-        boolean answerAAAA = (qType == QTYPE_AAAA && qClass == 1 && qEnd >= 17);
+        boolean answerA = includeNullIp && (qType == QTYPE_A && qClass == 1 && qEnd >= 17);
+        boolean answerAAAA = includeNullIp && (qType == QTYPE_AAAA && qClass == 1 && qEnd >= 17);
 
         int answerLen = answerA ? 16 : (answerAAAA ? 28 : 0);
         byte[] resp = new byte[qEnd + answerLen];
@@ -115,10 +196,10 @@ public final class DnsPacketUtils {
         // Copy Transaction ID + Question section
         System.arraycopy(dnsQuery, dnsOffset, resp, 0, qEnd);
 
-        // Set QR=1 (Response), preserve RD bit, set RA=1, RCODE=0 (NOERROR)
+        // Set QR=1 (Response), preserve RD bit, set RA=1, and requested RCODE (0=NOERROR, 3=NXDOMAIN)
         byte rdBit = (byte) (dnsQuery[dnsOffset + 2] & 0x01);
         resp[2] = (byte) (0x80 | rdBit);
-        resp[3] = (byte) 0x80;
+        resp[3] = (byte) (0x80 | (rcode & 0x0F));
 
         // QDCOUNT = 1, ANCOUNT = 1 (if A/AAAA) else 0, NSCOUNT = 0, ARCOUNT = 0
         resp[4] = 0x00;
