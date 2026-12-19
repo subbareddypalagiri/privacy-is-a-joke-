@@ -201,6 +201,31 @@ public class FufVpnService extends VpnService {
         }
     }
 
+    public static java.util.Set<String> getExcludedApps(Context context) {
+        SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(PREFS_STATS, Context.MODE_PRIVATE);
+        java.util.Set<String> stored = prefs.getStringSet("excludedApps", null);
+        if (stored == null) {
+            return new java.util.HashSet<>();
+        }
+        return new java.util.HashSet<>(stored);
+    }
+
+    public static void setExcludedApps(Context context, java.util.Set<String> packages) {
+        java.util.Set<String> clean = new java.util.HashSet<>();
+        if (packages != null) {
+            for (String pkg : packages) {
+                if (pkg != null) {
+                    String trimmed = pkg.trim();
+                    if (!trimmed.isEmpty() && !trimmed.equals(context.getPackageName())) {
+                        clean.add(trimmed);
+                    }
+                }
+            }
+        }
+        context.getApplicationContext().getSharedPreferences(PREFS_STATS, Context.MODE_PRIVATE)
+                .edit().putStringSet("excludedApps", clean).apply();
+    }
+
     public static JSONObject getStatsJson(Context context) {
         loadPersistedStats(context);
         TrackerBlocklist bl = getBlocklist(context);
@@ -322,6 +347,16 @@ public class FufVpnService extends VpnService {
             builder.addAddress("fd66:7566::2", 128);
             builder.addDnsServer("fd66:7566::1");
             builder.addRoute("fd66:7566::1", 128);
+        }
+
+        // Per-app split-tunnel bypass (user-excluded banking/work apps stay completely outside VPN)
+        java.util.Set<String> excluded = getExcludedApps(this);
+        for (String pkg : excluded) {
+            try {
+                builder.addDisallowedApplication(pkg);
+            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+                // App was uninstalled since selection
+            }
         }
 
         // Blocking mode = kernel sleeps cleanly with 0% CPU until a DNS packet arrives

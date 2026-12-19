@@ -14,12 +14,15 @@ import {
   Minus,
   Landmark,
   AlertCircle,
+  Smartphone,
+  Search,
 } from 'lucide-react';
 import {
   NativeVpnBridge,
   NativeVpnStats,
   DomainProbeResult,
   CustomRulesResult,
+  InstalledAppEntry,
 } from '../core/native_vpn_bridge';
 
 interface LiveVerifyRow {
@@ -76,6 +79,10 @@ export const MobileShieldApp: React.FC = () => {
   const [syncingFeed, setSyncingFeed] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<MobileTab>('OVERVIEW');
+  const [installedApps, setInstalledApps] = useState<InstalledAppEntry[]>([]);
+  const [appSearch, setAppSearch] = useState('');
+  const [appBypassNotice, setAppBypassNotice] = useState<string | null>(null);
+  const [loadingApps, setLoadingApps] = useState(false);
 
   const refreshData = useCallback(async () => {
     const s = await NativeVpnBridge.getStats();
@@ -96,12 +103,44 @@ export const MobileShieldApp: React.FC = () => {
     }
   }, []);
 
+  const refreshAppBypass = useCallback(async () => {
+    if (!NativeVpnBridge.isNativeAndroid()) return;
+    setLoadingApps(true);
+    try {
+      const policy = await NativeVpnBridge.getAppBypassPolicy();
+      if (policy) {
+        setInstalledApps(policy.apps || []);
+      }
+    } finally {
+      setLoadingApps(false);
+    }
+  }, []);
+
   useEffect(() => {
     refreshData();
     refreshRules();
+    refreshAppBypass();
     const timer = setInterval(refreshData, 1200);
     return () => clearInterval(timer);
-  }, [refreshData, refreshRules]);
+  }, [refreshData, refreshRules, refreshAppBypass]);
+
+  const handleToggleAppExclusion = async (packageName: string) => {
+    const nextApps = installedApps.map((app) =>
+      app.packageName === packageName ? { ...app, excluded: !app.excluded } : app
+    );
+    setInstalledApps(nextApps);
+    const nextExcluded = nextApps.filter((a) => a.excluded).map((a) => a.packageName);
+    const res = await NativeVpnBridge.setExcludedApps(nextExcluded);
+    if (res?.success) {
+      setAppBypassNotice(
+        res.requiresRestart
+          ? `Saved ${res.count} bypassed app(s). Toggle VPN Off and On to apply.`
+          : `Saved ${res.count} bypassed app(s).`
+      );
+    } else {
+      setAppBypassNotice('Could not update app bypass policy.');
+    }
+  };
 
   const handleToggleVpn = async () => {
     if (busy) return;
@@ -876,6 +915,84 @@ export const MobileShieldApp: React.FC = () => {
                     </div>
                   ))}
                 </div>
+              )}
+            </section>
+
+            {/* Per-App VPN Split-Tunnel Exclusion Firewall */}
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="text-[10px] font-mono uppercase tracking-[0.1em] text-zinc-400">
+                      Per-App VPN Bypass
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    Exclude specific banking/UPI or system apps via Android split-tunneling
+                  </p>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/25 shrink-0">
+                  {installedApps.filter((a) => a.excluded).length} bypassed
+                </span>
+              </div>
+
+              {appBypassNotice && (
+                <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] font-mono text-amber-200">
+                  {appBypassNotice}
+                </div>
+              )}
+
+              {!NativeVpnBridge.isNativeAndroid() ? (
+                <div className="px-3 py-2.5 rounded-xl fuf-mobile-surface text-[11px] text-zinc-400">
+                  Available inside the installed Android APK. Lists launchable apps using non-privileged package visibility.
+                </div>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={appSearch}
+                      onChange={(e) => setAppSearch(e.target.value)}
+                      placeholder="Search apps (e.g., GPay, PhonePe, SBI)"
+                      className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-black/60 border border-white/[0.1] text-[12px] text-white placeholder:text-zinc-600 focus:outline-none focus:border-amber-500/40"
+                    />
+                  </div>
+                  {loadingApps ? (
+                    <p className="text-[11px] font-mono text-zinc-500 py-2">Loading installed apps...</p>
+                  ) : (
+                    <div className="rounded-xl border border-white/[0.06] divide-y divide-white/[0.05] max-h-60 overflow-y-auto">
+                      {installedApps
+                        .filter((a) => {
+                          const q = appSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return a.label.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q);
+                        })
+                        .map((app) => (
+                          <button
+                            key={app.packageName}
+                            onClick={() => handleToggleAppExclusion(app.packageName)}
+                            className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-white/[0.025] cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[12px] font-medium text-zinc-100 truncate">{app.label}</p>
+                              <p className="text-[10px] font-mono text-zinc-500 truncate">{app.packageName}</p>
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono px-2 py-0.5 rounded-md border shrink-0 ${
+                                app.excluded
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                  : 'bg-white/[0.04] text-zinc-400 border-white/[0.08]'
+                              }`}
+                            >
+                              {app.excluded ? 'BYPASS' : 'SHIELDED'}
+                            </span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           </div>

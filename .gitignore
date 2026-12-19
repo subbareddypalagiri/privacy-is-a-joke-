@@ -6,3 +6,5 @@ dist_installer/
 .env.*
 .DS_Store
 Thumbs.db
+field_trial.jsonl
+custom_rules.json

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Shield,
   Activity,
@@ -17,7 +17,15 @@ import {
   Terminal,
   ShieldCheck,
   ShieldAlert,
+  Plus,
+  Minus,
+  FileJson,
+  FileSpreadsheet,
+  Mail,
+  Copy,
+  Check,
 } from 'lucide-react';
+import { generatePerSiteEmailAlias } from '../core/email_alias_helper';
 import { CanvasTestBench } from './components/CanvasTestBench';
 import { LiveEvasionTestBench } from './components/LiveEvasionTestBench';
 import { StalkerDecouplerTestBench } from './components/StalkerDecouplerTestBench';
@@ -69,6 +77,7 @@ interface NativeSystemStatus {
   port53Active: boolean;
   dnsRoutedToFuf: boolean;
   firewallRulesActive: boolean;
+  dotBlockActive?: boolean;
   staleRecoveryNeeded?: boolean;
   extensionDir: string;
   extensionReady: boolean;
@@ -76,14 +85,19 @@ interface NativeSystemStatus {
     onboardingComplete: boolean;
     allowDnsRouting: boolean;
     allowRing3Firewall: boolean;
+    allowDotPort853Block?: boolean;
   };
 }
 
 interface FufNativeBridge {
   isElectron: boolean;
   platform: string;
+  getApiToken?: () => Promise<string>;
   getSystemStatus: () => Promise<NativeSystemStatus>;
-  enableProtection: (options?: { allowRing3Firewall?: boolean }) => Promise<{ ok: boolean; needsAdmin?: boolean; error?: string; status?: NativeSystemStatus }>;
+  enableProtection: (options?: {
+    allowRing3Firewall?: boolean;
+    allowDotPort853Block?: boolean;
+  }) => Promise<{ ok: boolean; needsAdmin?: boolean; error?: string; status?: NativeSystemStatus }>;
   disableProtection: () => Promise<{ ok: boolean; status?: NativeSystemStatus }>;
   quitAndRestore?: () => Promise<{ ok: boolean }>;
   relaunchAsAdmin: () => Promise<{ ok: boolean }>;
@@ -105,6 +119,8 @@ interface ProbeRow {
   reason?: string;
   zone?: string;
   blocked?: boolean;
+  mlRiskProbability?: number;
+  mlLabel?: string;
   status: 'IDLE' | 'TESTING' | 'DONE';
 }
 
@@ -149,12 +165,33 @@ export const Dashboard: React.FC = () => {
   const [daemonChecked, setDaemonChecked] = useState(false);
   const [filterRuleCount, setFilterRuleCount] = useState(0);
   const [lanInfo, setLanInfo] = useState<{ lanIp: string; dohUrl: string; appleProfileUrl: string } | null>(null);
-  const [quantumInfo, setQuantumInfo] = useState<{ latticeDimension?: string; note?: string } | null>(null);
+  const [quantumInfo, setQuantumInfo] = useState<{
+    algorithm?: string;
+    publicKeyBytes?: number;
+    ciphertextBytes?: number;
+    standardsCompliant?: boolean;
+  } | null>(null);
 
   const [sysStatus, setSysStatus] = useState<NativeSystemStatus | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [allowDnsConsent, setAllowDnsConsent] = useState(true);
   const [allowRing3Consent, setAllowRing3Consent] = useState(false);
+  const [allowDotConsent, setAllowDotConsent] = useState(false);
+
+  const apiTokenRef = useRef<string>('');
+  const [customDomain, setCustomDomain] = useState('');
+  const [customRules, setCustomRules] = useState<{ blocked: string[]; allowed: string[] }>({
+    blocked: [],
+    allowed: [],
+  });
+  const [ruleMsg, setRuleMsg] = useState<string | null>(null);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+
+  const [aliasBaseEmail, setAliasBaseEmail] = useState('');
+  const [aliasSite, setAliasSite] = useState('');
+  const [aliasResult, setAliasResult] = useState<string | null>(null);
+  const [aliasError, setAliasError] = useState<string | null>(null);
+  const [aliasCopied, setAliasCopied] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -166,6 +203,38 @@ export const Dashboard: React.FC = () => {
   const [probeRows, setProbeRows] = useState<ProbeRow[]>(
     DEFAULT_TEST_TARGETS.map((t) => ({ ...t, status: 'IDLE' }))
   );
+
+  const getAuthHeaders = useCallback(async (includeJson = true): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {};
+    if (includeJson) headers['Content-Type'] = 'application/json';
+    if (!apiTokenRef.current && nativeBridge?.getApiToken) {
+      try {
+        const tok = await nativeBridge.getApiToken();
+        if (tok) apiTokenRef.current = tok;
+      } catch {
+        // Non-fatal
+      }
+    }
+    if (apiTokenRef.current) {
+      headers['X-FUF-Token'] = apiTokenRef.current;
+    }
+    return headers;
+  }, [nativeBridge]);
+
+  const refreshRules = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/rules`);
+      if (res.ok) {
+        const data = await res.json();
+        setCustomRules({
+          blocked: Array.isArray(data.blocked) ? data.blocked : [],
+          allowed: Array.isArray(data.allowed) ? data.allowed : [],
+        });
+      }
+    } catch {
+      // Daemon offline
+    }
+  }, []);
 
   const refreshDaemon = useCallback(async () => {
     try {
@@ -201,6 +270,7 @@ export const Dashboard: React.FC = () => {
       const st = await nativeBridge.getSystemStatus();
       setSysStatus(st);
       setAllowRing3Consent(Boolean(st.preferences?.allowRing3Firewall));
+      setAllowDotConsent(Boolean(st.preferences?.allowDotPort853Block));
       if (isInitial && !st.preferences?.onboardingComplete && !st.port53Active) {
         setShowOnboarding(true);
       }
@@ -219,8 +289,10 @@ export const Dashboard: React.FC = () => {
       if (qRes.ok) {
         const q = await qRes.json();
         setQuantumInfo({
-          latticeDimension: q?.keyPair?.latticeDimension || 'ML-KEM-768 / ML-DSA-87',
-          note: 'SHA3-256/512 parameter-compliant simulation envelope',
+          algorithm: q?.keyPair?.algorithm || 'ML-KEM-768',
+          publicKeyBytes: q?.keyPair?.publicKeyBytes || 1184,
+          ciphertextBytes: q?.keyPair?.ciphertextBytes || 1088,
+          standardsCompliant: Boolean(q?.keyPair?.standardsCompliant ?? q?.metrics?.standardsCompliant),
         });
       }
     } catch {
@@ -229,26 +301,31 @@ export const Dashboard: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    getAuthHeaders(false).catch(() => {});
     refreshDaemon();
     refreshNativeStatus(true);
     refreshExtras();
+    refreshRules();
     const timer = setInterval(() => {
       refreshDaemon();
       if (nativeBridge) refreshNativeStatus(false);
     }, 2000);
     return () => clearInterval(timer);
-  }, [refreshDaemon, refreshNativeStatus, refreshExtras, nativeBridge]);
+  }, [refreshDaemon, refreshNativeStatus, refreshExtras, refreshRules, getAuthHeaders, nativeBridge]);
 
   const shieldActive = isElectronApp && sysStatus
     ? Boolean(stats.running && sysStatus.dnsRoutedToFuf)
     : Boolean(stats.running);
 
-  const handleEnableProtection = async (ring3Flag = allowRing3Consent) => {
+  const handleEnableProtection = async (ring3Flag = allowRing3Consent, dotFlag = allowDotConsent) => {
     setBusy(true);
     setErrorMsg(null);
     try {
       if (nativeBridge) {
-        const res = await nativeBridge.enableProtection({ allowRing3Firewall: ring3Flag });
+        const res = await nativeBridge.enableProtection({
+          allowRing3Firewall: ring3Flag,
+          allowDotPort853Block: dotFlag,
+        });
         if (!res.ok) {
           setErrorMsg(res.error || 'Could not enable local protection.');
         } else {
@@ -257,9 +334,10 @@ export const Dashboard: React.FC = () => {
           await refreshDaemon();
         }
       } else {
+        const headers = await getAuthHeaders(true);
         const res = await fetch(`${API_BASE}/api/toggle`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ enabled: true }),
         });
         const data = await res.json().catch(() => ({}));
@@ -288,9 +366,10 @@ export const Dashboard: React.FC = () => {
         if (res.status) setSysStatus(res.status);
         await refreshDaemon();
       } else {
+        const headers = await getAuthHeaders(true);
         await fetch(`${API_BASE}/api/toggle`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ enabled: false }),
         });
         await refreshDaemon();
@@ -308,7 +387,7 @@ export const Dashboard: React.FC = () => {
     } else if (isElectronApp && !sysStatus?.preferences?.onboardingComplete) {
       setShowOnboarding(true);
     } else {
-      await handleEnableProtection(allowRing3Consent);
+      await handleEnableProtection(allowRing3Consent, allowDotConsent);
     }
   };
 
@@ -316,7 +395,8 @@ export const Dashboard: React.FC = () => {
     setSyncing(true);
     setSyncMsg(null);
     try {
-      const res = await fetch(`${API_BASE}/api/filter/sync`, { method: 'POST' });
+      const headers = await getAuthHeaders(false);
+      const res = await fetch(`${API_BASE}/api/filter/sync`, { method: 'POST', headers });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success !== false) {
         setSyncMsg(data.message || `Synced ${Number(data.totalRules || filterRuleCount).toLocaleString()} rules.`);
@@ -328,6 +408,104 @@ export const Dashboard: React.FC = () => {
       setSyncMsg('Start daemon (:5354) to sync threat feeds.');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleAddRule = async (action: 'block' | 'allow') => {
+    const clean = customDomain.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+    if (!clean || !clean.includes('.')) {
+      setRuleMsg('Enter a valid domain such as metrics.example.com');
+      return;
+    }
+    setRuleMsg(null);
+    try {
+      const headers = await getAuthHeaders(true);
+      const res = await fetch(`${API_BASE}/api/rules/add`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ domain: clean, action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        setRuleMsg(data.error || `Could not save rule (HTTP ${res.status})`);
+        return;
+      }
+      setCustomRules({
+        blocked: Array.isArray(data.blocked) ? data.blocked : [],
+        allowed: Array.isArray(data.allowed) ? data.allowed : [],
+      });
+      setCustomDomain('');
+      setRuleMsg(`Saved ${action.toUpperCase()} override for ${clean}.`);
+      refreshDaemon();
+    } catch {
+      setRuleMsg('Daemon (:5354) offline — start FUF-404 to save custom rules.');
+    }
+  };
+
+  const handleRemoveRule = async (domain: string) => {
+    setRuleMsg(null);
+    try {
+      const headers = await getAuthHeaders(true);
+      const res = await fetch(`${API_BASE}/api/rules/remove`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ domain }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success !== false) {
+        setCustomRules({
+          blocked: Array.isArray(data.blocked) ? data.blocked : [],
+          allowed: Array.isArray(data.allowed) ? data.allowed : [],
+        });
+        setRuleMsg(`Removed custom rule for ${domain}.`);
+        refreshDaemon();
+      }
+    } catch {
+      setRuleMsg('Daemon (:5354) offline.');
+    }
+  };
+
+  const handleExportReport = async (format: 'json' | 'csv') => {
+    setExportMsg(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/report/export?format=${format}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      const mime = format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8';
+      const blob = new Blob([text], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fuf-404-privacy-report.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setExportMsg(`Exported fuf-404-privacy-report.${format} (Laplace DP noise applied).`);
+    } catch {
+      setExportMsg('Start daemon (:5354) to export privacy report.');
+    }
+  };
+
+  const handleGenerateAlias = () => {
+    setAliasError(null);
+    setAliasCopied(false);
+    try {
+      setAliasResult(generatePerSiteEmailAlias(aliasBaseEmail, aliasSite));
+    } catch (e: any) {
+      setAliasResult(null);
+      setAliasError(e?.message || 'Enter a valid email and site domain.');
+    }
+  };
+
+  const handleCopyAlias = async () => {
+    if (!aliasResult) return;
+    try {
+      await navigator.clipboard.writeText(aliasResult);
+      setAliasCopied(true);
+      setTimeout(() => setAliasCopied(false), 1800);
+    } catch {
+      setAliasCopied(false);
     }
   };
 
@@ -349,6 +527,8 @@ export const Dashboard: React.FC = () => {
             reason: data.reason,
             zone: data.zone,
             blocked: Boolean(data.blocked),
+            mlRiskProbability: typeof data.mlRiskProbability === 'number' ? data.mlRiskProbability : undefined,
+            mlLabel: typeof data.mlLabel === 'string' ? data.mlLabel : undefined,
             status: 'DONE',
           };
         } else {
@@ -488,6 +668,25 @@ export const Dashboard: React.FC = () => {
               />
             </label>
 
+            {/* Permission 4: Optional Port-853 DoT Bypass Blocker */}
+            <label className="p-4 flex items-start justify-between gap-4 cursor-pointer hover:bg-white/[0.015] transition-colors">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-[13px] font-semibold text-white">4. DoT Port-853 Bypass Blocker (Optional)</span>
+                </div>
+                <p className="text-[12px] text-zinc-400 leading-relaxed pl-6">
+                  Prevents apps from bypassing FUF-404 over hardcoded DNS-over-TLS (<code className="text-zinc-200">TCP/UDP 853</code>). Automatically removed on Pause or Exit.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={allowDotConsent}
+                onChange={(e) => setAllowDotConsent(e.target.checked)}
+                className="mt-1 h-4 w-4 accent-amber-500 shrink-0 cursor-pointer"
+              />
+            </label>
+
             {/* Optional Browser Extension */}
             <div className="p-4 flex items-center justify-between gap-4">
               <div className="space-y-1 min-w-0">
@@ -527,7 +726,7 @@ export const Dashboard: React.FC = () => {
             </button>
             <button
               disabled={busy || !allowDnsConsent}
-              onClick={() => handleEnableProtection(allowRing3Consent)}
+              onClick={() => handleEnableProtection(allowRing3Consent, allowDotConsent)}
               className="flex-1 py-3 px-4 rounded-xl text-[13px] font-semibold bg-amber-500 text-zinc-950 hover:bg-amber-400 disabled:opacity-50 transition-colors cursor-pointer"
             >
               {busy
@@ -1014,21 +1213,28 @@ export const Dashboard: React.FC = () => {
                       <p className="text-[12px] font-mono text-zinc-100 truncate">{row.domain}</p>
                       <p className="text-[10px] text-zinc-500">{row.reason || row.role}</p>
                     </div>
-                    <span
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded border shrink-0 ${
-                        row.status !== 'DONE'
-                          ? 'bg-white/[0.04] text-zinc-400 border-white/[0.08]'
-                          : row.blocked
-                            ? 'bg-rose-500/10 text-rose-300 border-rose-500/20'
-                            : row.decision === 'BANK_SAFE'
-                              ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
-                              : row.decision === 'ALLOWED'
-                                ? 'bg-sky-500/10 text-sky-300 border-sky-500/20'
-                                : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
-                      }`}
-                    >
-                      {row.status === 'TESTING' ? 'CHECKING' : row.decision || 'READY'}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {row.status === 'DONE' && typeof row.mlRiskProbability === 'number' && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                          ML {Math.round(row.mlRiskProbability * 100)}%
+                        </span>
+                      )}
+                      <span
+                        className={`text-[10px] font-mono px-2 py-0.5 rounded border shrink-0 ${
+                          row.status !== 'DONE'
+                            ? 'bg-white/[0.04] text-zinc-400 border-white/[0.08]'
+                            : row.blocked
+                              ? 'bg-rose-500/10 text-rose-300 border-rose-500/20'
+                              : row.decision === 'BANK_SAFE'
+                                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                                : row.decision === 'ALLOWED'
+                                  ? 'bg-sky-500/10 text-sky-300 border-sky-500/20'
+                                  : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                        }`}
+                      >
+                        {row.status === 'TESTING' ? 'CHECKING' : row.decision || 'READY'}
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1105,6 +1311,12 @@ export const Dashboard: React.FC = () => {
                   </span>
                 </div>
                 <div className="px-4 py-3 flex items-center justify-between gap-2">
+                  <span className="text-zinc-300">DoT Port-853 Blocker</span>
+                  <span className={`font-mono ${sysStatus?.dotBlockActive ? 'text-emerald-400' : 'text-zinc-400'}`}>
+                    {sysStatus?.dotBlockActive ? 'Active (TCP/UDP 853)' : 'Off (Optional)'}
+                  </span>
+                </div>
+                <div className="px-4 py-3 flex items-center justify-between gap-2">
                   <span className="text-zinc-300">Chrome / Edge MV3 Extension</span>
                   <button
                     onClick={() => (nativeBridge ? nativeBridge.openExtensionFolder() : downloadExtensionZip())}
@@ -1140,6 +1352,157 @@ export const Dashboard: React.FC = () => {
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                   <span>{syncMsg}</span>
                 </p>
+              )}
+            </section>
+
+            {/* Custom Domain Override Rules (Matches Mobile) */}
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <div>
+                <h3 className="text-[13px] font-semibold text-white">Custom Domain Overrides</h3>
+                <p className="text-[11px] text-zinc-400">
+                  Explicitly block or allow hostnames locally (Zone-A banking domains cannot be blocked).
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={customDomain}
+                  onChange={(e) => setCustomDomain(e.target.value)}
+                  placeholder="metrics.example.com"
+                  className="flex-1 px-3.5 py-2 rounded-xl bg-black/60 border border-white/[0.1] text-[12px] font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-amber-500/40"
+                />
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleAddRule('block')}
+                    className="h-9 px-3 rounded-xl bg-rose-500/12 border border-rose-500/25 text-rose-200 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer hover:bg-rose-500/20"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Block</span>
+                  </button>
+                  <button
+                    onClick={() => handleAddRule('allow')}
+                    className="h-9 px-3 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-200 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer hover:bg-emerald-500/20"
+                  >
+                    <Landmark className="w-3.5 h-3.5" />
+                    <span>Allow</span>
+                  </button>
+                </div>
+              </div>
+              {ruleMsg && (
+                <p className="text-[11px] font-mono text-amber-200">{ruleMsg}</p>
+              )}
+              {(customRules.blocked.length > 0 || customRules.allowed.length > 0) && (
+                <div className="rounded-xl border border-white/[0.06] divide-y divide-white/[0.05] overflow-hidden">
+                  {customRules.blocked.map((d) => (
+                    <div key={`db-${d}`} className="px-3 py-2 bg-white/[0.02] flex items-center justify-between gap-2 text-[11px] font-mono">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-rose-400 shrink-0">BLOCK</span>
+                        <span className="text-zinc-200 truncate">{d}</span>
+                      </div>
+                      <button
+                        onClick={() => handleRemoveRule(d)}
+                        className="text-zinc-500 hover:text-white cursor-pointer p-1 shrink-0"
+                        aria-label={`Remove ${d}`}
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {customRules.allowed.map((d) => (
+                    <div key={`da-${d}`} className="px-3 py-2 bg-white/[0.02] flex items-center justify-between gap-2 text-[11px] font-mono">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-emerald-400 shrink-0">ALLOW</span>
+                        <span className="text-zinc-200 truncate">{d}</span>
+                      </div>
+                      <button
+                        onClick={() => handleRemoveRule(d)}
+                        className="text-zinc-500 hover:text-white cursor-pointer p-1 shrink-0"
+                        aria-label={`Remove ${d}`}
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Privacy Report Export (Differential Privacy) */}
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-[13px] font-semibold text-white">Export Privacy Report</h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Downloads session counts with calibrated Laplace differential privacy noise (ε = 0.5/metric).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleExportReport('json')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] border border-white/[0.12] text-zinc-100 text-[11px] font-medium hover:bg-white/[0.12] cursor-pointer"
+                  >
+                    <FileJson className="w-3.5 h-3.5 text-amber-400" />
+                    <span>JSON</span>
+                  </button>
+                  <button
+                    onClick={() => handleExportReport('csv')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] border border-white/[0.12] text-zinc-100 text-[11px] font-medium hover:bg-white/[0.12] cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>CSV</span>
+                  </button>
+                </div>
+              </div>
+              {exportMsg && (
+                <p className="text-[11px] font-mono text-emerald-300">{exportMsg}</p>
+              )}
+            </section>
+
+            {/* Per-Site Masked Email Alias Helper */}
+            <section className="fuf-mobile-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <Mail className="w-4 h-4 text-amber-400" />
+                <div>
+                  <h3 className="text-[13px] font-semibold text-white">Per-Site Email Alias Helper</h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Zero-server deterministic alias so shopping and social logins stop sharing one email identity.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="email"
+                  value={aliasBaseEmail}
+                  onChange={(e) => setAliasBaseEmail(e.target.value)}
+                  placeholder="you@gmail.com"
+                  className="px-3.5 py-2 rounded-xl bg-black/60 border border-white/[0.1] text-[12px] font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-amber-500/40"
+                />
+                <input
+                  type="text"
+                  value={aliasSite}
+                  onChange={(e) => setAliasSite(e.target.value)}
+                  placeholder="flipkart.com"
+                  className="px-3.5 py-2 rounded-xl bg-black/60 border border-white/[0.1] text-[12px] font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-amber-500/40"
+                />
+                <button
+                  onClick={handleGenerateAlias}
+                  className="h-9 rounded-xl bg-amber-500 text-zinc-950 text-[12px] font-semibold hover:bg-amber-400 cursor-pointer"
+                >
+                  Generate Alias
+                </button>
+              </div>
+              {aliasError && <p className="text-[11px] font-mono text-rose-300">{aliasError}</p>}
+              {aliasResult && (
+                <div className="px-3 py-2 rounded-xl fuf-mobile-surface flex items-center justify-between gap-2">
+                  <code className="text-[11.5px] font-mono text-amber-200 truncate">{aliasResult}</code>
+                  <button
+                    onClick={handleCopyAlias}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] text-[10px] font-mono text-zinc-200 hover:bg-white/[0.12] cursor-pointer shrink-0"
+                  >
+                    {aliasCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    <span>{aliasCopied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
               )}
             </section>
 
@@ -1191,11 +1554,12 @@ export const Dashboard: React.FC = () => {
               </div>
               <div className="p-3 rounded-xl fuf-mobile-surface space-y-1">
                 <div className="flex items-center gap-1.5 text-zinc-200 font-medium">
-                  <Lock className="w-3.5 h-3.5" />
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
                   <span>Post-Quantum Audit Spec</span>
                 </div>
                 <p className="text-[11px] text-zinc-400 font-mono">
-                  {quantumInfo?.latticeDimension || 'ML-KEM-768 / ML-DSA-87'} · {quantumInfo?.note || 'SHA3 simulation envelope'}
+                  {quantumInfo?.algorithm || 'ML-KEM-768'} ({quantumInfo?.publicKeyBytes || 1184}B pk / {quantumInfo?.ciphertextBytes || 1088}B ct) + ML-DSA-87 ·{' '}
+                  {quantumInfo?.standardsCompliant === false ? 'Initializing' : 'NIST FIPS 203/204 (@noble/post-quantum)'}
                 </p>
               </div>
             </section>

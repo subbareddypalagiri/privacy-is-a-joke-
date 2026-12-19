@@ -1,8 +1,13 @@
 /**
- * FUF Local Control API Server
- * Exposes a lightweight local HTTP API on 127.0.0.1:5354 for Dashboard integration.
+ * FUF Local Control API Server (Hardened)
+ * - Control routes (/api/stats, /api/toggle, /api/rules/*, /api/report/*, /api/filter/*, /api/probe, /api/ml/*)
+ *   are restricted strictly to loopback callers (127.0.0.1 / ::1) with allowlisted Origin CORS headers.
+ * - Mutating POST routes enforce constant-time X-FUF-Token verification whenever FUF_API_TOKEN is set.
+ * - LAN-safe routes (/dns-query, /api/mobile/lan-status, /api/mobile/profile.mobileconfig, /api/mobile/android)
+ *   remain reachable for paired mobile phones on the local network.
  */
 
+import crypto from 'crypto';
 import http from 'http';
 import os from 'os';
 import { exec } from 'child_process';
@@ -35,6 +40,60 @@ function getLocalLanIp(): string {
   return '127.0.0.1';
 }
 
+function isLoopbackRemote(req: http.IncomingMessage): boolean {
+  const addr = req.socket?.remoteAddress || '';
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function isAllowedControlOrigin(origin: string | undefined): string | null {
+  if (!origin) return null;
+  if (origin === 'null' || origin.startsWith('file://')) return origin;
+  try {
+    const parsed = new URL(origin);
+    if (
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+    ) {
+      return origin;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function hasValidApiToken(req: http.IncomingMessage): boolean {
+  const expected = process.env.FUF_API_TOKEN || '';
+  if (!expected) return true; // Backward-compatible for local CLI/test runs (still loopback-only)
+  const suppliedHeader = req.headers['x-fuf-token'];
+  const supplied = Array.isArray(suppliedHeader) ? suppliedHeader[0] : suppliedHeader || '';
+  const a = Buffer.from(supplied, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 64 * 1024) {
+        req.destroy();
+        reject(new Error('Payload too large'));
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(body || '{}'));
+      } catch {
+        reject(new Error('Invalid JSON payload'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
 const quantumEngine = new QuantumArmorEngine();
 const zkEngine = new ZkAnonymityEngine([
   'criteo.com',
@@ -45,12 +104,41 @@ const zkEngine = new ZkAnonymityEngine([
   'adjust.com'
 ]);
 
+const LAN_ALLOWED_PATHS = new Set([
+  '/dns-query',
+  '/api/mobile/lan-status',
+  '/api/mobile/profile.mobileconfig',
+  '/api/mobile/android',
+]);
+
+const TOKEN_PROTECTED_MUTATIONS = new Set([
+  '/api/toggle',
+  '/api/filter/sync',
+  '/api/rules/add',
+  '/api/rules/remove',
+]);
+
 export function startControlApi(engine: any, port: number = 5354): http.Server {
   const server = http.createServer(async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const isLanRoute = LAN_ALLOWED_PATHS.has(url.pathname);
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+
+    if (isLanRoute) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    } else {
+      const allowedOrigin = isAllowedControlOrigin(originHeader);
+      if (allowedOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-FUF-Token');
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -58,7 +146,19 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
       return;
     }
 
-    const url = new URL(req.url || '/', `http://${req.headers.host}`);
+    // Security Gate 1: Reject non-loopback LAN callers on all control/admin routes
+    if (!isLanRoute && !isLoopbackRemote(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Forbidden: control API accepts loopback callers only.' }));
+      return;
+    }
+
+    // Security Gate 2: Require per-session X-FUF-Token on mutating endpoints when configured
+    if (TOKEN_PROTECTED_MUTATIONS.has(url.pathname) && req.method === 'POST' && !hasValidApiToken(req)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized: missing or invalid X-FUF-Token.' }));
+      return;
+    }
 
     // RFC 8484 DNS-over-HTTPS (DoH) Wire-Format Handler for Mobile Devices
     if (url.pathname === '/dns-query') {
@@ -74,7 +174,7 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
               'Cache-Control': 'max-age=300',
             });
             res.end(responseBuf);
-          } catch (e) {
+          } catch {
             res.writeHead(500);
             res.end('DNS Resolution Error');
           }
@@ -91,7 +191,7 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
               'Cache-Control': 'max-age=300',
             });
             res.end(responseBuf);
-          } catch (e) {
+          } catch {
             res.writeHead(400);
             res.end('Invalid Base64url DNS Query');
           }
@@ -153,6 +253,53 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
       return;
     }
 
+    if (url.pathname === '/api/rules' && req.method === 'GET') {
+      const rules = typeof engine.getCustomRules === 'function'
+        ? engine.getCustomRules()
+        : { blocked: [], allowed: [] };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(rules));
+      return;
+    }
+
+    if (url.pathname === '/api/rules/add' && req.method === 'POST') {
+      try {
+        const { domain, action } = await readJsonBody(req);
+        const mode = action === 'allow' ? 'allow' : 'block';
+        const rules = engine.addCustomRule(String(domain || ''), mode);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, ...rules }));
+      } catch (e: any) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: e?.message || 'Failed to add rule' }));
+      }
+      return;
+    }
+
+    if (url.pathname === '/api/rules/remove' && req.method === 'POST') {
+      try {
+        const { domain } = await readJsonBody(req);
+        const rules = engine.removeCustomRule(String(domain || ''));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, ...rules }));
+      } catch (e: any) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: e?.message || 'Failed to remove rule' }));
+      }
+      return;
+    }
+
+    if (url.pathname === '/api/report/export' && req.method === 'GET') {
+      const format = url.searchParams.get('format') === 'csv' ? 'csv' : 'json';
+      const report = engine.exportPrivacyReport(format);
+      res.writeHead(200, {
+        'Content-Type': report.contentType,
+        'Content-Disposition': `attachment; filename="fuf-404-privacy-report.${format}"`,
+      });
+      res.end(report.body);
+      return;
+    }
+
     if (url.pathname === '/api/probe' && req.method === 'GET') {
       const targetDomain = (url.searchParams.get('domain') || '').trim().toLowerCase();
       if (!targetDomain || !targetDomain.includes('.')) {
@@ -168,15 +315,37 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
       return;
     }
 
+    if (url.pathname === '/api/ml/classify' && req.method === 'GET') {
+      const targetDomain = (url.searchParams.get('domain') || '').trim().toLowerCase();
+      if (!targetDomain || !targetDomain.includes('.')) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Provide a valid ?domain= parameter' }));
+        return;
+      }
+      const sinkholeRatio = engine.stats?.totalQueries > 0
+        ? engine.stats.blockedQueries / engine.stats.totalQueries
+        : 0;
+      const verdict = engine.mlClassifier.classify({ domain: targetDomain, recentSinkholeRatio: sinkholeRatio });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(verdict));
+      return;
+    }
+
     if (url.pathname === '/api/quantum/stats' && req.method === 'GET') {
+      const kp = quantumEngine.getKeyPair();
+      const metrics = quantumEngine.getQuantumMetrics();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          metrics: quantumEngine.getQuantumMetrics(),
+          metrics,
           keyPair: {
-            publicKey: quantumEngine.getKeyPair()?.publicKey,
-            latticeDimension: quantumEngine.getKeyPair()?.latticeDimension,
-            createdTimestamp: quantumEngine.getKeyPair()?.createdTimestamp
+            algorithm: kp?.algorithm || 'ML-KEM-768',
+            publicKey: kp?.publicKey,
+            publicKeyBytes: kp?.publicKeyBytes || metrics.publicKeyBytes || 1184,
+            ciphertextBytes: metrics.ciphertextBytes || 1088,
+            latticeDimension: kp?.latticeDimension || 768,
+            standardsCompliant: Boolean(metrics.standardsCompliant),
+            createdTimestamp: kp?.createdTimestamp
           }
         })
       );
@@ -211,30 +380,26 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
     }
 
     if (url.pathname === '/api/toggle' && req.method === 'POST') {
-      let body = '';
-      req.on('data', (chunk) => (body += chunk));
-      req.on('end', async () => {
-        try {
-          const { enabled } = JSON.parse(body || '{}');
-          if (enabled) {
-            if (!engine.stats.running) {
-              await engine.start();
-            }
-            await syncWindowsSystemDns(true);
-          } else {
-            await syncWindowsSystemDns(false);
-            if (engine.stats.running) {
-              engine.stop();
-            }
+      try {
+        const { enabled } = await readJsonBody(req);
+        if (enabled) {
+          if (!engine.stats.running) {
+            await engine.start();
           }
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true, running: engine.stats.running }));
-        } catch (e: any) {
-          const errMsg = e?.message || 'Failed to toggle DNS engine (run as Administrator if Port 53 is blocked).';
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: false, running: engine.stats.running, error: errMsg }));
+          await syncWindowsSystemDns(true);
+        } else {
+          await syncWindowsSystemDns(false);
+          if (engine.stats.running) {
+            engine.stop();
+          }
         }
-      });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, running: engine.stats.running }));
+      } catch (e: any) {
+        const errMsg = e?.message || 'Failed to toggle DNS engine (run as Administrator if Port 53 is blocked).';
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, running: engine.stats.running, error: errMsg }));
+      }
       return;
     }
 
@@ -250,8 +415,9 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
     }
   });
 
-  server.listen(port, '0.0.0.0', () => {
-    console.log(`[FUF Control API] ⚡ Active on http://0.0.0.0:${port} (LAN & Mobile Ready)`);
+  const bindHost = process.env.FUF_LAN_DOH === '0' ? '127.0.0.1' : '0.0.0.0';
+  server.listen(port, bindHost, () => {
+    console.log(`[FUF Control API] ⚡ Active on http://${bindHost}:${port} (Control routes locked to loopback)`);
   });
 
   return server;

@@ -43,6 +43,17 @@ export interface CustomRulesResult {
   totalRules: number;
 }
 
+export interface InstalledAppEntry {
+  packageName: string;
+  label: string;
+  excluded: boolean;
+}
+
+export interface AppBypassPolicyResult {
+  excluded: string[];
+  apps: InstalledAppEntry[];
+}
+
 declare global {
   interface Window {
     Capacitor?: {
@@ -63,6 +74,8 @@ declare global {
           getCustomRules: () => Promise<CustomRulesResult>;
           probeDomain: (opts: { domain: string }) => Promise<DomainProbeResult>;
           syncThreatFeed?: () => Promise<{ success: boolean; totalRules: number; downloadedRules: number; source: string; error?: string }>;
+          getAppBypassPolicy?: () => Promise<AppBypassPolicyResult>;
+          setExcludedApps?: (opts: { packages: string[] }) => Promise<{ success: boolean; count: number; requiresRestart: boolean }>;
         };
       };
     };
@@ -239,6 +252,28 @@ export class NativeVpnBridge {
       const plugin = window.Capacitor?.Plugins?.FufVpn;
       if (!plugin || !plugin.syncThreatFeed) return null;
       return await plugin.syncThreatFeed();
+    } catch {
+      return null;
+    }
+  }
+
+  public static async getAppBypassPolicy(): Promise<AppBypassPolicyResult | null> {
+    if (!this.isNativeAndroid()) return null;
+    try {
+      const plugin = window.Capacitor?.Plugins?.FufVpn;
+      if (!plugin || !plugin.getAppBypassPolicy) return null;
+      return await plugin.getAppBypassPolicy();
+    } catch {
+      return null;
+    }
+  }
+
+  public static async setExcludedApps(packages: string[]): Promise<{ success: boolean; count: number; requiresRestart: boolean } | null> {
+    if (!this.isNativeAndroid()) return null;
+    try {
+      const plugin = window.Capacitor?.Plugins?.FufVpn;
+      if (!plugin || !plugin.setExcludedApps) return null;
+      return await plugin.setExcludedApps({ packages });
     } catch {
       return null;
     }

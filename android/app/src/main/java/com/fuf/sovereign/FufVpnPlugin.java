@@ -211,6 +211,66 @@ public class FufVpnPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getAppBypassPolicy(PluginCall call) {
+        Context context = getContext();
+        java.util.Set<String> excluded = FufVpnService.getExcludedApps(context);
+        JSArray excludedArr = new JSArray();
+        for (String pkg : excluded) {
+            excludedArr.put(pkg);
+        }
+
+        JSArray appsArr = new JSArray();
+        try {
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            java.util.List<android.content.pm.ApplicationInfo> list = pm.getInstalledApplications(0);
+            java.util.List<JSObject> items = new java.util.ArrayList<>();
+            for (android.content.pm.ApplicationInfo info : list) {
+                if (info.packageName.equals(context.getPackageName())) continue;
+                boolean isLaunchable = pm.getLaunchIntentForPackage(info.packageName) != null;
+                if (!isLaunchable) continue;
+                JSObject obj = new JSObject();
+                obj.put("packageName", info.packageName);
+                CharSequence lbl = pm.getApplicationLabel(info);
+                obj.put("label", lbl != null ? lbl.toString() : info.packageName);
+                obj.put("excluded", excluded.contains(info.packageName));
+                items.add(obj);
+            }
+            java.util.Collections.sort(items, (a, b) ->
+                    String.valueOf(a.getString("label")).compareToIgnoreCase(String.valueOf(b.getString("label"))));
+            for (JSObject item : items) {
+                appsArr.put(item);
+            }
+        } catch (Exception ignored) {}
+
+        JSObject ret = new JSObject();
+        ret.put("excluded", excludedArr);
+        ret.put("apps", appsArr);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setExcludedApps(PluginCall call) {
+        try {
+            JSArray arr = call.getArray("packages", new JSArray());
+            java.util.Set<String> next = new java.util.HashSet<>();
+            for (int i = 0; i < arr.length(); i++) {
+                String pkg = arr.getString(i);
+                if (pkg != null && !pkg.trim().isEmpty()) {
+                    next.add(pkg.trim());
+                }
+            }
+            FufVpnService.setExcludedApps(getContext(), next);
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            ret.put("count", next.size());
+            ret.put("requiresRestart", FufVpnService.isRunning);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to save excluded apps: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void probeDomain(PluginCall call) {
         String domain = call.getString("domain", "");
         if (domain == null || domain.trim().isEmpty()) {

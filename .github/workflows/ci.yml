@@ -30,11 +30,17 @@ jobs:
       - name: Run TypeScript Typecheck
         run: npm run typecheck
 
+      - name: Syntax-Check Electron Main & Preload Scripts
+        run: node --check electron/main.cjs electron/preload.cjs
+
       - name: Execute 48-Vector Apex Iceberg Audit (220+ Tests)
         run: npx tsx tests/engine_test_suite.ts
 
       - name: Execute RFC 8484 Mobile LAN DoH Audit
         run: npx tsx tests/test_mobile_doh.ts
+
+      - name: Execute Tier 1-3 Security, Real PQC, ML & DP Audit
+        run: npx tsx tests/apex_tiers_test.ts
 
       - name: Build Production Extension & Daemon Bundles
         run: npm run build
@@ -81,16 +87,40 @@ jobs:
       - name: Grant Execute Permission to Gradle
         run: chmod +x android/gradlew
 
-      - name: Run Unit Tests & Compile Debug APK with Gradle
+      - name: Run Unit Tests & Compile Android APK with Gradle
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          mkdir -p android/app/build/outputs/apk/fuf-out
           cd android
-          ./gradlew test assembleDebug --no-daemon --stacktrace
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Signing release APK with repository keystore secret..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            ./gradlew test assembleRelease \
+              -PRELEASE_STORE_FILE=release.keystore \
+              -PRELEASE_STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
+              -PRELEASE_KEY_ALIAS="$ANDROID_KEY_ALIAS" \
+              -PRELEASE_KEY_PASSWORD="$ANDROID_KEY_PASSWORD" \
+              --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/fuf-out/app.apk
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 configured; building unsigned debug APK."
+            ./gradlew test assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/fuf-out/app.apk
+          fi
+
+      - name: Remove Temporary Keystore
+        if: always()
+        run: rm -f android/app/release.keystore
 
       - name: Upload Native Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FUF-Sovereign-Android-v1.0.0-Debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: FUF-Sovereign-Android-v1.0.0
+          path: android/app/build/outputs/apk/fuf-out/app.apk
           retention-days: 30
 
   build-windows-exe:
@@ -115,6 +145,10 @@ jobs:
         run: npm run build
 
       - name: Package Windows Desktop App (NSIS Installer & Portable EXE)
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' && 'true' || 'false' }}
         run: npx electron-builder --win --x64 --publish never
 
       - name: Upload Windows Desktop Installer Artifact
@@ -126,7 +160,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release v1.0.0
-    needs: [build-android-apk, build-windows-exe]
+    needs: [audit-and-build, build-android-apk, build-windows-exe]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
@@ -134,10 +168,16 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Download Extension & Daemon Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: fuf-extension-bundle-v1.0.0
+          path: release-assets/ext
+
       - name: Download Android APK Artifact
         uses: actions/download-artifact@v4
         with:
-          name: FUF-Sovereign-Android-v1.0.0-Debug
+          name: FUF-Sovereign-Android-v1.0.0
           path: release-assets/apk
 
       - name: Download Windows EXE Artifact
@@ -146,13 +186,24 @@ jobs:
           name: FUF-Sovereign-Windows-Desktop-v1.0.0
           path: release-assets/win
 
-      - name: Prepare Clean Release Assets
+      - name: Prepare Fresh Release Assets (No Stale Zips)
         run: |
-          mkdir -p release-assets/final
-          cp release-assets/apk/app-debug.apk release-assets/final/FUF-Sovereign-v1.0.0.apk
+          mkdir -p release-assets/final release-assets/oneclick/dist release-assets/oneclick/scripts
+          cp release-assets/apk/app.apk release-assets/final/FUF-Sovereign-v1.0.0.apk
           cp release-assets/win/*.exe release-assets/final/
-          cp public/downloads/FUF-Chrome-Extension.zip release-assets/final/
-          cp public/downloads/FUF-Windows-OneClick.zip release-assets/final/
+
+          # Fresh Chrome/Edge MV3 Extension ZIP directly from freshly built dist/
+          (cd release-assets/ext && zip -r ../final/FUF-Chrome-Extension.zip . -x "downloads/*" "daemon.js")
+
+          # Fresh Windows One-Click CLI Package with freshly built dist/daemon.js
+          cp FUF-ULTRA-LAUNCHER.bat FUF-ULTRA-STOP.bat release-assets/oneclick/
+          cp scripts/restore_windows_dns.bat scripts/restore_windows_dns.ps1 \
+             scripts/setup_windows_dns.bat scripts/setup_windows_dns.ps1 \
+             scripts/daemon_watchdog.js scripts/run_daemon.js \
+             release-assets/oneclick/scripts/
+          cp release-assets/ext/daemon.js release-assets/oneclick/dist/daemon.js
+          (cd release-assets/oneclick && zip -r ../final/FUF-Windows-OneClick.zip .)
+
           ls -lh release-assets/final/
 
       - name: Create / Update v1.0.0 GitHub Release

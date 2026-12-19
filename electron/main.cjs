@@ -6,10 +6,13 @@
  */
 
 const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog } = require('electron');
+const crypto = require('crypto');
 const path = require('path');
 const { exec, execFile, execFileSync, fork } = require('child_process');
 const fs = require('fs');
 const http = require('http');
+
+const SESSION_API_TOKEN = crypto.randomBytes(32).toString('hex');
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
@@ -54,6 +57,11 @@ const FIREWALL_RULES = [
   { name: 'FUF_BLOCK_IPMI_664', proto: 'UDP', port: '664' },
 ];
 
+const DOT_BYPASS_RULES = [
+  { name: 'FUF_BLOCK_DOT_TCP_853', proto: 'TCP', port: '853' },
+  { name: 'FUF_BLOCK_DOT_UDP_853', proto: 'UDP', port: '853' },
+];
+
 function execAsync(cmd, timeout = 7000) {
   return new Promise((resolve) => {
     exec(cmd, { timeout, windowsHide: true }, (err, stdout, stderr) => {
@@ -69,6 +77,7 @@ function readPreferences() {
         onboardingComplete: false,
         allowDnsRouting: true,
         allowRing3Firewall: false,
+        allowDotPort853Block: false,
         ...JSON.parse(fs.readFileSync(PREFS_PATH, 'utf8')),
       };
     }
@@ -77,6 +86,7 @@ function readPreferences() {
     onboardingComplete: false,
     allowDnsRouting: true,
     allowRing3Firewall: false,
+    allowDotPort853Block: false,
   };
 }
 
@@ -125,9 +135,12 @@ function httpJson(method, pathname, bodyObj) {
         path: pathname,
         method,
         timeout: 4500,
-        headers: payload
-          ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
-          : undefined,
+        headers: {
+          'X-FUF-Token': SESSION_API_TOKEN,
+          ...(payload
+            ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+            : {}),
+        },
       },
       (res) => {
         let data = '';
@@ -272,11 +285,31 @@ async function restoreDefaultDns() {
   return false;
 }
 
+async function applyDotBypassFirewall(enable) {
+  if (process.platform !== 'win32') return false;
+  for (const r of DOT_BYPASS_RULES) {
+    await execAsync(`netsh advfirewall firewall delete rule name="${r.name}"`, 3000);
+    if (enable) {
+      await execAsync(
+        `netsh advfirewall firewall add rule name="${r.name}" dir=out action=block protocol=${r.proto} remoteport=${r.port}`,
+        3000
+      );
+    }
+  }
+  return enable;
+}
+
+async function checkDotBypassFirewall() {
+  if (process.platform !== 'win32') return false;
+  const res = await execAsync('netsh advfirewall firewall show rule name="FUF_BLOCK_DOT_TCP_853"', 3000);
+  return res.ok && res.stdout.includes('FUF_BLOCK_DOT_TCP_853');
+}
+
 function removeFirewallRulesSync() {
   if (process.platform !== 'win32') return;
   let removed = 0;
   let failed = 0;
-  for (const r of FIREWALL_RULES) {
+  for (const r of [...FIREWALL_RULES, ...DOT_BYPASS_RULES]) {
     try {
       execFileSync('netsh', ['advfirewall', 'firewall', 'delete', 'rule', `name=${r.name}`], {
         timeout: 3000,
@@ -371,7 +404,9 @@ async function recoverStaleDnsOnStartup() {
 
 function startDaemonStandby() {
   try {
-    const daemonPath = path.join(__dirname, '../dist/daemon.js');
+    const rawDaemonPath = path.join(__dirname, '../dist/daemon.js');
+    const unpackedDaemonPath = rawDaemonPath.replace('app.asar', 'app.asar.unpacked');
+    const daemonPath = fs.existsSync(unpackedDaemonPath) ? unpackedDaemonPath : rawDaemonPath;
     if (!fs.existsSync(daemonPath)) {
       console.error('[FUF Desktop] Missing dist/daemon.js — run npm run build first.');
       return;
@@ -384,6 +419,7 @@ function startDaemonStandby() {
         FUF_DATA_DIR: app.getPath('userData'),
         FUF_MANAGE_SYSTEM_DNS: '0',
         FUF_START_STANDBY: '1',
+        FUF_API_TOKEN: SESSION_API_TOKEN,
       },
       stdio: 'inherit',
     });
@@ -398,11 +434,12 @@ function startDaemonStandby() {
 }
 
 async function getSystemStatus() {
-  const [isAdmin, adapters, daemonStats, firewallRulesActive] = await Promise.all([
+  const [isAdmin, adapters, daemonStats, firewallRulesActive, dotBlockActive] = await Promise.all([
     checkIsAdmin(),
     getAdaptersInfo(),
     httpJson('GET', '/api/stats'),
     checkRing3Firewall(),
+    checkDotBypassFirewall(),
   ]);
 
   const dnsRoutedToFuf = adapters.some(
@@ -419,6 +456,7 @@ async function getSystemStatus() {
     port53Active,
     dnsRoutedToFuf,
     firewallRulesActive,
+    dotBlockActive,
     staleRecoveryNeeded: Boolean(staleRecoveryNeeded && !port53Active),
     extensionDir: EXTENSION_DIR,
     extensionReady: fs.existsSync(path.join(EXTENSION_DIR, 'manifest.json')),
@@ -438,7 +476,10 @@ function updateTrayMenu() {
         if (protectionActive) {
           await disableProtectionFlow();
         } else {
-          await enableProtectionFlow({ allowRing3Firewall: readPreferences().allowRing3Firewall });
+          await enableProtectionFlow({
+            allowRing3Firewall: readPreferences().allowRing3Firewall,
+            allowDotPort853Block: readPreferences().allowDotPort853Block,
+          });
         }
       },
     },
@@ -464,7 +505,8 @@ async function enableProtectionFlow(options = {}) {
   }
 
   const allowRing3Firewall = Boolean(options.allowRing3Firewall);
-  savePreferences({ onboardingComplete: true, allowDnsRouting: true, allowRing3Firewall });
+  const allowDotPort853Block = Boolean(options.allowDotPort853Block);
+  savePreferences({ onboardingComplete: true, allowDnsRouting: true, allowRing3Firewall, allowDotPort853Block });
 
   const toggleRes = await httpJson('POST', '/api/toggle', { enabled: true });
   if (!toggleRes.ok || toggleRes.data?.success === false) {
@@ -478,6 +520,7 @@ async function enableProtectionFlow(options = {}) {
   if (allowRing3Firewall) {
     await applyRing3Firewall(true);
   }
+  await applyDotBypassFirewall(allowDotPort853Block);
   protectionActive = Boolean(dnsRes.ok && toggleRes.data?.running);
   updateTrayMenu();
   const status = await getSystemStatus();
@@ -487,6 +530,7 @@ async function enableProtectionFlow(options = {}) {
 async function disableProtectionFlow() {
   await restoreDefaultDns();
   await applyRing3Firewall(false);
+  await applyDotBypassFirewall(false);
   await httpJson('POST', '/api/toggle', { enabled: false });
   protectionActive = false;
   updateTrayMenu();
@@ -495,6 +539,7 @@ async function disableProtectionFlow() {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('fuf:get-api-token', async () => SESSION_API_TOKEN);
   ipcMain.handle('fuf:get-system-status', async () => getSystemStatus());
   ipcMain.handle('fuf:enable-protection', async (_event, options) => enableProtectionFlow(options));
   ipcMain.handle('fuf:disable-protection', async () => disableProtectionFlow());

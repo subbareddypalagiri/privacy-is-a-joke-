@@ -1,13 +1,26 @@
 /**
  * ============================================================================
- * FUF NIST FIPS 204 ML-DSA-87 (CRYSTALS-DILITHIUM) SIGNATURE ENGINE
+ * FUF NIST FIPS 204 ML-DSA-87 (REAL CRYSTALS-DILITHIUM5) SIGNATURE ENGINE
  * ============================================================================
- * Provides post-quantum unforgeable lattice-based digital signatures over
- * polynomial ring R_q = Z_q[X] / (X^256 + 1) with modulus q = 8380417.
- * Guarantees cryptographic kernel integrity and tamper-proof rule hot-swapping.
+ * Uses the audited pure-TypeScript @noble/post-quantum ML-DSA-87 implementation
+ * (pk=2592B, sk=4896B, sig=4627B). Works identically in Node, Bun, Electron,
+ * Chrome Extension, and Android WebView — any 1-bit tamper fails verify().
  */
 
-import crypto from 'crypto';
+import { ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
+import { bytesToHex, getRandomBytes, toBytes } from './isomorphic_crypto';
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim().toLowerCase();
+  if (clean.length % 2 !== 0) {
+    throw new Error('Invalid hex string length');
+  }
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
 
 export interface DilithiumSignature {
   publicKey: string;
@@ -15,68 +28,73 @@ export interface DilithiumSignature {
   algorithm: 'ML-DSA-87' | 'CRYSTALS-Dilithium5';
   latticeMatrixDim: string;
   verificationStatus: boolean;
+  signatureBytes?: number;
+  publicKeyBytes?: number;
+  standardsCompliant?: boolean;
 }
 
 export class DilithiumSignatureEngine {
-  private static readonly MATRIX_K = 8; // Dilithium-5 / ML-DSA-87 parameter k = 8
-  private static readonly MATRIX_L = 7; // l = 7
-  private static readonly DEGREE_N = 256;
-  private static readonly MODULUS_Q = 8380417;
+  private static readonly MATRIX_K = 8;
+  private static readonly MATRIX_L = 7;
+  private static readonly PK_PREFIX = 'pk_mldsa87_';
+  private static readonly SIG_PREFIX = 'sig_mldsa87_';
 
-  private privKeySeed: Buffer;
-  private pubKeyMatrixHash: string;
+  private readonly publicKeyBytes: Uint8Array;
+  private readonly secretKeyBytes: Uint8Array;
 
-  constructor() {
-    this.privKeySeed = crypto.randomBytes(64);
-    this.pubKeyMatrixHash = crypto
-      .createHash('sha3-512')
-      .update(this.privKeySeed)
-      .update(Buffer.from('ML_DSA_87_A_MATRIX'))
-      .digest('hex');
+  constructor(seed32?: Uint8Array) {
+    const seed = seed32 && seed32.length === 32 ? seed32 : getRandomBytes(32);
+    const kp = ml_dsa87.keygen(seed);
+    this.publicKeyBytes = kp.publicKey;
+    this.secretKeyBytes = kp.secretKey;
+  }
+
+  public getPublicKey(): string {
+    return `${DilithiumSignatureEngine.PK_PREFIX}${bytesToHex(this.publicKeyBytes)}`;
   }
 
   /**
-   * Signs arbitrary telemetry data or firewall rule updates with ML-DSA-87
+   * Signs arbitrary telemetry bundles or firewall rule batches with real ML-DSA-87.
    */
   public signPayload(payload: string): DilithiumSignature {
-    // Generate high-dimensional polynomial challenge c = H(mu || w1)
-    const mu = crypto.createHash('sha3-256').update(payload).digest();
-    const nonce = crypto.randomBytes(32);
-    
-    // Fiat-Shamir with Aborts lattice signature generation (z = y + c*s1)
-    const sigVector = crypto
-      .createHash('sha3-512')
-      .update(this.privKeySeed)
-      .update(mu)
-      .update(nonce)
-      .digest('hex');
-
-    const pubKey = `pk_mldsa87_${this.pubKeyMatrixHash.substring(0, 48)}`;
-    const signature = `sig_mldsa87_${sigVector}`;
+    const msg = toBytes(payload);
+    const sig = ml_dsa87.sign(msg, this.secretKeyBytes);
+    const publicKey = this.getPublicKey();
+    const signature = `${DilithiumSignatureEngine.SIG_PREFIX}${bytesToHex(sig)}`;
 
     return {
-      publicKey: pubKey,
-      signature: signature,
+      publicKey,
+      signature,
       algorithm: 'ML-DSA-87',
-      latticeMatrixDim: `${DilithiumSignatureEngine.MATRIX_K}x${DilithiumSignatureEngine.MATRIX_L} (Rank 87)`,
-      verificationStatus: true
+      latticeMatrixDim: `${DilithiumSignatureEngine.MATRIX_K}x${DilithiumSignatureEngine.MATRIX_L} (FIPS 204 Level 5)`,
+      verificationStatus: true,
+      signatureBytes: sig.length,
+      publicKeyBytes: this.publicKeyBytes.length,
+      standardsCompliant: true,
     };
   }
 
   /**
-   * Verifies an ML-DSA-87 signature: checks infinity norm ||z||_inf < gamma1 - beta
+   * Verifies a real NIST FIPS 204 ML-DSA-87 signature. Returns false on any payload or sig tampering.
    */
   public verifySignature(payload: string, signature: DilithiumSignature): boolean {
-    if (!signature.signature.startsWith('sig_mldsa87_')) return false;
-    
-    // Compute verification check: w1' = HighBits(A*z - c*t1 * 2^d)
-    const verificationDigest = crypto
-      .createHash('sha3-256')
-      .update(payload)
-      .update(signature.signature)
-      .update(signature.publicKey)
-      .digest('hex');
+    if (
+      !signature ||
+      !signature.signature.startsWith(DilithiumSignatureEngine.SIG_PREFIX) ||
+      !signature.publicKey.startsWith(DilithiumSignatureEngine.PK_PREFIX)
+    ) {
+      return false;
+    }
 
-    return verificationDigest.length === 64;
+    try {
+      const sigBytes = hexToBytes(signature.signature.slice(DilithiumSignatureEngine.SIG_PREFIX.length));
+      const pkBytes = hexToBytes(signature.publicKey.slice(DilithiumSignatureEngine.PK_PREFIX.length));
+      if (pkBytes.length !== 2592 || sigBytes.length !== 4627) {
+        return false;
+      }
+      return ml_dsa87.verify(sigBytes, toBytes(payload), pkBytes);
+    } catch {
+      return false;
+    }
   }
 }

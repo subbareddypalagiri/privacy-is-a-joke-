@@ -4,8 +4,13 @@
  */
 
 import dgram from 'dgram';
+import fs from 'fs';
 import http from 'http';
+import path from 'path';
 import { DynamicFilterEngine } from '../core/dynamic_filter_engine';
+import { OnDeviceTrafficMlClassifier } from '../core/traffic_ml_classifier';
+import { LocalDifferentialPrivacyGuard } from '../core/local_dp_telemetry';
+import { FieldTrialLogger } from '../core/field_trial_logger';
 import { ThreatFeedSyncer } from '../core/threat_feed_syncer';
 import { MultiUpstreamDoh } from '../core/multi_upstream_doh';
 import { BankRouter } from '../core/bank_router';
@@ -53,6 +58,13 @@ export class ProductionDnsEngine {
   public deepLinkSanitizer = new DeepLinkSanitizer();
   public payloadInspector = new DeepPayloadInspector();
   public chameleon = new ChameleonGhostEngine();
+  public mlClassifier = new OnDeviceTrafficMlClassifier(0.65);
+  public dpGuard = new LocalDifferentialPrivacyGuard(5.0);
+  public fieldLogger = new FieldTrialLogger();
+
+  private readonly customRulesPath: string;
+  private customBlocked = new Set<string>();
+  private customAllowed = new Set<string>();
 
   private static readonly DOH_CANARY_DOMAINS = new Set([
     'use-application-dns.net',
@@ -71,6 +83,141 @@ export class ProductionDnsEngine {
 
   constructor(port: number = 53) {
     this.port = port;
+    this.customRulesPath = path.join(process.env.FUF_DATA_DIR || process.cwd(), 'custom_rules.json');
+    this.loadCustomRules();
+  }
+
+  private normalizeDomain(raw: string): string {
+    return (raw || '').toLowerCase().trim().replace(/^https?:\/\//, '').split('/')[0].replace(/\.$/, '');
+  }
+
+  private loadCustomRules(): void {
+    try {
+      if (!fs.existsSync(this.customRulesPath)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.customRulesPath, 'utf8'));
+      if (Array.isArray(parsed.blocked)) {
+        for (const d of parsed.blocked) {
+          const clean = this.normalizeDomain(String(d));
+          if (clean) this.customBlocked.add(clean);
+        }
+      }
+      if (Array.isArray(parsed.allowed)) {
+        for (const d of parsed.allowed) {
+          const clean = this.normalizeDomain(String(d));
+          if (clean) this.customAllowed.add(clean);
+        }
+      }
+    } catch {
+      // Non-fatal on corrupt/missing file
+    }
+  }
+
+  private saveCustomRules(): void {
+    try {
+      const tmpPath = `${this.customRulesPath}.tmp`;
+      const payload = JSON.stringify(
+        {
+          blocked: Array.from(this.customBlocked).sort(),
+          allowed: Array.from(this.customAllowed).sort(),
+        },
+        null,
+        2
+      );
+      fs.writeFileSync(tmpPath, payload, 'utf8');
+      fs.renameSync(tmpPath, this.customRulesPath);
+    } catch {
+      // Non-fatal on read-only filesystem
+    }
+  }
+
+  public getCustomRules(): { blocked: string[]; allowed: string[] } {
+    return {
+      blocked: Array.from(this.customBlocked).sort(),
+      allowed: Array.from(this.customAllowed).sort(),
+    };
+  }
+
+  public addCustomRule(rawDomain: string, action: 'block' | 'allow'): { blocked: string[]; allowed: string[] } {
+    const clean = this.normalizeDomain(rawDomain);
+    if (!clean || !clean.includes('.')) {
+      throw new Error('Enter a valid domain such as metrics.example.com');
+    }
+    if (action === 'allow') {
+      this.customBlocked.delete(clean);
+      this.customAllowed.add(clean);
+    } else {
+      if (this.bankRouter.isBankOrGovt(clean)) {
+        throw new Error(`Cannot block protected Zone-A financial/govt domain: ${clean}`);
+      }
+      this.customAllowed.delete(clean);
+      this.customBlocked.add(clean);
+    }
+    this.cache.clear?.();
+    this.saveCustomRules();
+    return this.getCustomRules();
+  }
+
+  public removeCustomRule(rawDomain: string): { blocked: string[]; allowed: string[] } {
+    const clean = this.normalizeDomain(rawDomain);
+    this.customBlocked.delete(clean);
+    this.customAllowed.delete(clean);
+    this.saveCustomRules();
+    return this.getCustomRules();
+  }
+
+  private matchesSet(domain: string, set: Set<string>): string | null {
+    const clean = this.normalizeDomain(domain);
+    for (const rule of set) {
+      if (clean === rule || clean.endsWith(`.${rule}`)) {
+        return rule;
+      }
+    }
+    return null;
+  }
+
+  public exportPrivacyReport(format: 'json' | 'csv' = 'json') {
+    const s = this.stats;
+    const dpBlocked = this.dpGuard.privatizeCount(s.blockedQueries, 0.5);
+    const dpTotal = this.dpGuard.privatizeCount(s.totalQueries, 0.5);
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      platform: 'FUF-404 Desktop Daemon',
+      uptimeSeconds: s.uptimeSeconds,
+      raw: {
+        totalQueries: s.totalQueries,
+        blockedQueries: s.blockedQueries,
+        forwardedQueries: s.forwardedQueries,
+        cachedQueries: s.cachedQueries,
+        cnameUncloaked: s.cnameUncloaked,
+        shannonEntropyBits: s.shannonEntropyBits,
+      },
+      differentialPrivacy: {
+        epsilonPerMetric: 0.5,
+        noisedTotalQueries: dpTotal.noisedValue,
+        noisedBlockedQueries: dpBlocked.noisedValue,
+        budget: this.dpGuard.getBudgetStatus(),
+      },
+      customRules: this.getCustomRules(),
+      recentEvents: this.recentSecurityEvents.map((ev) => ({
+        timestamp: new Date(ev.timestamp).toISOString(),
+        domain: ev.domain,
+        action: ev.action,
+        zone: ev.zone,
+        latencyMs: ev.latencyMs,
+        metadata: ev.metadata || '',
+      })),
+    };
+
+    if (format === 'csv') {
+      const header = 'timestamp,domain,action,zone,latency_ms,metadata';
+      const rows = payload.recentEvents.map((e) =>
+        [e.timestamp, e.domain, e.action, e.zone, e.latencyMs, e.metadata]
+          .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`)
+          .join(',')
+      );
+      return { contentType: 'text/csv; charset=utf-8', body: [header, ...rows].join('\n') };
+    }
+    return { contentType: 'application/json; charset=utf-8', body: JSON.stringify(payload, null, 2) };
   }
 
   public get stats(): SystemHealthMetrics {
@@ -113,41 +260,70 @@ export class ProductionDnsEngine {
     decision: 'CANARY_NXDOMAIN' | 'BANK_SAFE' | 'BLOCKED' | 'ALLOWED';
     reason: string;
     zone: 'ZONE_A_FINANCIAL' | 'ZONE_SINKHOLE' | 'ZONE_B_ENCRYPTED';
+    mlRiskProbability: number;
+    mlLabel: string;
+    mlSignals: string[];
   } {
-    const domain = (rawDomain || '').toLowerCase().trim().replace(/\.$/, '');
+    const domain = this.normalizeDomain(rawDomain);
+    const sinkholeRatio = this.totalQueries > 0 ? this.blockedQueries / this.totalQueries : 0;
+    const ml = this.mlClassifier.classify({ domain, recentSinkholeRatio: sinkholeRatio });
+    const wrap = (
+      blocked: boolean,
+      decision: 'CANARY_NXDOMAIN' | 'BANK_SAFE' | 'BLOCKED' | 'ALLOWED',
+      reason: string,
+      zone: 'ZONE_A_FINANCIAL' | 'ZONE_SINKHOLE' | 'ZONE_B_ENCRYPTED'
+    ) => ({
+      domain,
+      blocked,
+      decision,
+      reason,
+      zone,
+      mlRiskProbability: ml.riskProbability,
+      mlLabel: ml.label,
+      mlSignals: ml.topSignals,
+    });
+
     if (this.isCanaryDomain(domain)) {
-      return { domain, blocked: true, decision: 'CANARY_NXDOMAIN', reason: 'DoH Canary (RFC 8698 NXDOMAIN)', zone: 'ZONE_SINKHOLE' };
+      return wrap(true, 'CANARY_NXDOMAIN', 'DoH Canary (RFC 8698 NXDOMAIN)', 'ZONE_SINKHOLE');
     }
     if (this.bankRouter.isBankOrGovt(domain)) {
-      return { domain, blocked: false, decision: 'BANK_SAFE', reason: 'Zone-A Financial / Govt Bypass', zone: 'ZONE_A_FINANCIAL' };
+      return wrap(false, 'BANK_SAFE', 'Zone-A Financial / Govt Bypass', 'ZONE_A_FINANCIAL');
+    }
+    const allowedMatch = this.matchesSet(domain, this.customAllowed);
+    if (allowedMatch) {
+      return wrap(false, 'ALLOWED', `Custom Allow Rule (${allowedMatch})`, 'ZONE_B_ENCRYPTED');
+    }
+    const blockedMatch = this.matchesSet(domain, this.customBlocked);
+    if (blockedMatch) {
+      return wrap(true, 'BLOCKED', `Custom Block Rule (${blockedMatch})`, 'ZONE_SINKHOLE');
     }
     const quarantine = this.zeroClickQuarantine.evaluateQuery(domain);
     if (quarantine.quarantined) {
-      return { domain, blocked: true, decision: 'BLOCKED', reason: quarantine.matchedSignature || 'Zero-Click Quarantine', zone: 'ZONE_SINKHOLE' };
+      return wrap(true, 'BLOCKED', quarantine.matchedSignature || 'Zero-Click Quarantine', 'ZONE_SINKHOLE');
     }
     const crossApp = this.crossAppDecoupler.evaluateQuery(domain);
     if (crossApp.intercepted) {
-      return { domain, blocked: true, decision: 'BLOCKED', reason: crossApp.destinationAdBroker || 'Cross-App Attribution SDK', zone: 'ZONE_SINKHOLE' };
+      return wrap(true, 'BLOCKED', crossApp.destinationAdBroker || 'Cross-App Attribution SDK', 'ZONE_SINKHOLE');
     }
     const firstParty = this.firstPartyShield.evaluateDomain(domain);
     if (firstParty.isFirstPartyTelemetry) {
-      return { domain, blocked: true, decision: 'BLOCKED', reason: firstParty.parentPlatform || 'First-Party Telemetry Proxy', zone: 'ZONE_SINKHOLE' };
+      return wrap(true, 'BLOCKED', firstParty.parentPlatform || 'First-Party Telemetry Proxy', 'ZONE_SINKHOLE');
     }
     const dga = this.dgaDetector.evaluateDomain(domain);
     if (dga.isDga) {
-      return { domain, blocked: true, decision: 'BLOCKED', reason: 'DGA Algorithmic Entropy Shield', zone: 'ZONE_SINKHOLE' };
+      return wrap(true, 'BLOCKED', 'DGA Algorithmic Entropy Shield', 'ZONE_SINKHOLE');
     }
     const stunVerdict = this.stunFilter.evaluateQuery(domain);
     if (stunVerdict.isStunProbe) {
-      return { domain, blocked: true, decision: 'BLOCKED', reason: 'WebRTC STUN/TURN Leak Filter', zone: 'ZONE_SINKHOLE' };
+      return wrap(true, 'BLOCKED', 'WebRTC STUN/TURN Leak Filter', 'ZONE_SINKHOLE');
     }
     if (this.dynamicFilter.isBlocked(domain)) {
-      return { domain, blocked: true, decision: 'BLOCKED', reason: 'Bloom + Suffix Radix Trie Blocklist', zone: 'ZONE_SINKHOLE' };
+      return wrap(true, 'BLOCKED', 'Bloom + Suffix Radix Trie Blocklist', 'ZONE_SINKHOLE');
     }
     if (this.cnameUncloaker.isCloakedTracker(domain)) {
-      return { domain, blocked: true, decision: 'BLOCKED', reason: 'CNAME Cloaked Tracker Match', zone: 'ZONE_SINKHOLE' };
+      return wrap(true, 'BLOCKED', 'CNAME Cloaked Tracker Match', 'ZONE_SINKHOLE');
     }
-    return { domain, blocked: false, decision: 'ALLOWED', reason: 'Clean Domain (Encrypted DoH)', zone: 'ZONE_B_ENCRYPTED' };
+    return wrap(false, 'ALLOWED', 'Clean Domain (Encrypted DoH)', 'ZONE_B_ENCRYPTED');
   }
 
   public start(): Promise<void> {
@@ -284,6 +460,19 @@ export class ProductionDnsEngine {
       return this.forwardMultiDohDirect(msg, domain, start, true, qType);
     }
 
+    // 2b. User Custom Allow / Block Rules (persistent custom_rules.json)
+    const customAllowMatch = this.matchesSet(domain, this.customAllowed);
+    if (customAllowMatch) {
+      this.recordSecurityEvent(domain, 'FORWARDED_DOH', 'ZONE_B_ENCRYPTED', Date.now() - start, `CUSTOM_ALLOW:${customAllowMatch}`);
+      return this.forwardMultiDohDirect(msg, domain, start, false, qType);
+    }
+    const customBlockMatch = this.matchesSet(domain, this.customBlocked);
+    if (customBlockMatch) {
+      this.blockedQueries += 1;
+      this.recordSecurityEvent(domain, 'BLOCKED_ADTECH', 'ZONE_SINKHOLE', Date.now() - start, `CUSTOM_BLOCK:${customBlockMatch}`);
+      return this.createSinkholeResponse(msg);
+    }
+
     // Military Vector 23: Anti-Pegasus Zero-Click Spyware & C2 Quarantine
     const quarantineVerdict = this.zeroClickQuarantine.evaluateQuery(domain);
     if (quarantineVerdict.quarantined) {
@@ -415,6 +604,13 @@ export class ProductionDnsEngine {
     if (this.recentSecurityEvents.length > 50) {
       this.recentSecurityEvents.pop();
     }
+    this.fieldLogger.record({
+      ts: event.timestamp,
+      zone: event.zone,
+      action: event.action,
+      latencyMs: event.latencyMs,
+      category: metadata || event.action,
+    });
   }
 
   private startPoisoningRoutine() {

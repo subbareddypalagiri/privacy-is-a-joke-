@@ -43,6 +43,8 @@ netsh advfirewall firewall delete rule name="FUF_BLOCK_INTEL_ME_16994" >nul 2>&1
 netsh advfirewall firewall delete rule name="FUF_BLOCK_INTEL_ME_16995" >nul 2>&1
 netsh advfirewall firewall delete rule name="FUF_BLOCK_IPMI_623" >nul 2>&1
 netsh advfirewall firewall delete rule name="FUF_BLOCK_IPMI_664" >nul 2>&1
+netsh advfirewall firewall delete rule name="FUF_BLOCK_DOT_TCP_853" >nul 2>&1
+netsh advfirewall firewall delete rule name="FUF_BLOCK_DOT_UDP_853" >nul 2>&1
 echo [OK] Firewall rules disengaged.
 
 :: 5. Remove stale rollback journal only after DHCP restore completed

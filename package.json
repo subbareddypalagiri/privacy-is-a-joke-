@@ -26,7 +26,13 @@
     "directories": {
       "output": "dist_installer"
     },
-    "asar": false,
+    "asar": true,
+    "asarUnpack": [
+      "dist/daemon.js",
+      "dist/content_scripts/**",
+      "dist/icons/**",
+      "public/icons/**"
+    ],
     "files": [
       "dist/**/*",
       "!dist/downloads/**",
@@ -54,6 +60,7 @@
     "@capacitor/android": "^8.5.2",
     "@capacitor/cli": "^8.5.2",
     "@capacitor/core": "^8.5.2",
+    "@noble/post-quantum": "^0.8.0",
     "clsx": "^2.1.1",
     "lucide-react": "^1.16.0",
     "react": "^19.0.0",

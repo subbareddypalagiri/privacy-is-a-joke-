@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('fufNative', {
   isElectron: true,
   platform: process.platform,
+  getApiToken: () => ipcRenderer.invoke('fuf:get-api-token'),
   getSystemStatus: () => ipcRenderer.invoke('fuf:get-system-status'),
   enableProtection: (options) => ipcRenderer.invoke('fuf:enable-protection', options || {}),
   disableProtection: () => ipcRenderer.invoke('fuf:disable-protection'),
