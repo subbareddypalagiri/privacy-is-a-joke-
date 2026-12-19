@@ -29,6 +29,7 @@ import { SecurityEvent, SystemHealthMetrics } from '../core/types';
 
 export class ProductionDnsEngine {
   private server: dgram.Socket | null = null;
+  private serverV6: dgram.Socket | null = null;
   private apiServer: http.Server | null = null;
   private port: number = 53;
   private startTime: number = Date.now();
@@ -96,14 +97,61 @@ export class ProductionDnsEngine {
     };
   }
 
-  public start(): Promise<void> {
+  public ensureControlApi(port: number = 5354): void {
     if (!this.apiServer) {
       try {
-        this.apiServer = startControlApi(this);
+        this.apiServer = startControlApi(this, port);
       } catch (e: any) {
         console.warn('[FUF Institutional Engine] Control API bind skipped:', e?.message || e);
       }
     }
+  }
+
+  public evaluateDomainDecision(rawDomain: string): {
+    domain: string;
+    blocked: boolean;
+    decision: 'CANARY_NXDOMAIN' | 'BANK_SAFE' | 'BLOCKED' | 'ALLOWED';
+    reason: string;
+    zone: 'ZONE_A_FINANCIAL' | 'ZONE_SINKHOLE' | 'ZONE_B_ENCRYPTED';
+  } {
+    const domain = (rawDomain || '').toLowerCase().trim().replace(/\.$/, '');
+    if (this.isCanaryDomain(domain)) {
+      return { domain, blocked: true, decision: 'CANARY_NXDOMAIN', reason: 'DoH Canary (RFC 8698 NXDOMAIN)', zone: 'ZONE_SINKHOLE' };
+    }
+    if (this.bankRouter.isBankOrGovt(domain)) {
+      return { domain, blocked: false, decision: 'BANK_SAFE', reason: 'Zone-A Financial / Govt Bypass', zone: 'ZONE_A_FINANCIAL' };
+    }
+    const quarantine = this.zeroClickQuarantine.evaluateQuery(domain);
+    if (quarantine.quarantined) {
+      return { domain, blocked: true, decision: 'BLOCKED', reason: quarantine.matchedSignature || 'Zero-Click Quarantine', zone: 'ZONE_SINKHOLE' };
+    }
+    const crossApp = this.crossAppDecoupler.evaluateQuery(domain);
+    if (crossApp.intercepted) {
+      return { domain, blocked: true, decision: 'BLOCKED', reason: crossApp.destinationAdBroker || 'Cross-App Attribution SDK', zone: 'ZONE_SINKHOLE' };
+    }
+    const firstParty = this.firstPartyShield.evaluateDomain(domain);
+    if (firstParty.isFirstPartyTelemetry) {
+      return { domain, blocked: true, decision: 'BLOCKED', reason: firstParty.parentPlatform || 'First-Party Telemetry Proxy', zone: 'ZONE_SINKHOLE' };
+    }
+    const dga = this.dgaDetector.evaluateDomain(domain);
+    if (dga.isDga) {
+      return { domain, blocked: true, decision: 'BLOCKED', reason: 'DGA Algorithmic Entropy Shield', zone: 'ZONE_SINKHOLE' };
+    }
+    const stunVerdict = this.stunFilter.evaluateQuery(domain);
+    if (stunVerdict.isStunProbe) {
+      return { domain, blocked: true, decision: 'BLOCKED', reason: 'WebRTC STUN/TURN Leak Filter', zone: 'ZONE_SINKHOLE' };
+    }
+    if (this.dynamicFilter.isBlocked(domain)) {
+      return { domain, blocked: true, decision: 'BLOCKED', reason: 'Bloom + Suffix Radix Trie Blocklist', zone: 'ZONE_SINKHOLE' };
+    }
+    if (this.cnameUncloaker.isCloakedTracker(domain)) {
+      return { domain, blocked: true, decision: 'BLOCKED', reason: 'CNAME Cloaked Tracker Match', zone: 'ZONE_SINKHOLE' };
+    }
+    return { domain, blocked: false, decision: 'ALLOWED', reason: 'Clean Domain (Encrypted DoH)', zone: 'ZONE_B_ENCRYPTED' };
+  }
+
+  public start(): Promise<void> {
+    this.ensureControlApi();
 
     if (this.server) {
       this.lastError = null;
@@ -124,13 +172,14 @@ export class ProductionDnsEngine {
         });
 
         this.server.on('message', (msg, rinfo) => {
-          this.handleQuery(msg, rinfo);
+          this.handleQuery(msg, rinfo, this.server);
         });
 
         this.server.on('listening', () => {
           const address = this.server?.address();
           this.lastError = null;
           console.log(`[FUF Institutional Engine] 🛡️ Port 53 High-Performance Socket Active @ 127.0.0.1:${address?.port}`);
+          this.startIpv6Listener();
           this.startPoisoningRoutine();
           this.threatSyncer.startPeriodicSync();
           this.networkWatcher.startWatching();
@@ -148,10 +197,38 @@ export class ProductionDnsEngine {
     });
   }
 
+  private startIpv6Listener(): void {
+    if (this.serverV6) return;
+    try {
+      const sock6 = dgram.createSocket({ type: 'udp6', reuseAddr: true, ipv6Only: true });
+      sock6.on('error', (err) => {
+        console.warn(`[FUF Institutional Engine] IPv6 Port ${this.port} bind note (IPv4 remains active):`, err.message);
+        try { sock6.close(); } catch {}
+        if (this.serverV6 === sock6) this.serverV6 = null;
+      });
+      sock6.on('message', (msg, rinfo) => {
+        this.handleQuery(msg, rinfo, sock6);
+      });
+      sock6.on('listening', () => {
+        const addr = sock6.address();
+        console.log(`[FUF Institutional Engine] 🛡️ IPv6 Port ${addr.port} Listening on [::1] / [::] (Dual-Stack Ready)`);
+      });
+      sock6.bind(this.port, '::');
+      this.serverV6 = sock6;
+    } catch (err: any) {
+      console.warn('[FUF Institutional Engine] IPv6 DNS listener skipped:', err?.message || err);
+      this.serverV6 = null;
+    }
+  }
+
   public stop(): void {
     if (this.poisonTimer) {
       clearInterval(this.poisonTimer);
       this.poisonTimer = null;
+    }
+    if (this.serverV6) {
+      try { this.serverV6.close(); } catch {}
+      this.serverV6 = null;
     }
     if (this.server) {
       this.threatSyncer.stop();
@@ -302,10 +379,10 @@ export class ProductionDnsEngine {
     return false;
   }
 
-  private async handleQuery(msg: Buffer, rinfo: dgram.RemoteInfo) {
+  private async handleQuery(msg: Buffer, rinfo: dgram.RemoteInfo, socket: dgram.Socket | null = this.server) {
     try {
       const response = await this.resolveWireQuery(msg);
-      this.server?.send(response, rinfo.port, rinfo.address);
+      socket?.send(response, rinfo.port, rinfo.address);
     } catch (e) {}
   }
 

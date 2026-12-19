@@ -81,7 +81,7 @@ export default function LandingPage() {
             {/* Nav Links */}
             <div className="hidden lg:flex items-center justify-center gap-6 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
               <a href="#vectors" className="text-xs text-[#888888] hover:text-white transition-colors tracking-wide">
-                47-Vector DEFCON Matrix
+                48-Vector Defense Matrix
               </a>
               <a href="#decoupler" className="text-xs text-amber-400 hover:text-amber-300 transition-colors tracking-wide font-medium">
                 Stalker Decoupler
@@ -127,7 +127,7 @@ export default function LandingPage() {
         {/* Mobile Dropdown */}
         {mobileMenuOpen && (
           <div className="lg:hidden bg-black/95 backdrop-blur-2xl border-b border-[#27272a] px-6 py-5 space-y-3">
-            <a href="#vectors" onClick={() => setMobileMenuOpen(false)} className="block text-xs text-[#a1a1aa] hover:text-white py-1">17-Vector Grid</a>
+            <a href="#vectors" onClick={() => setMobileMenuOpen(false)} className="block text-xs text-[#a1a1aa] hover:text-white py-1">48-Vector Grid</a>
             <a href="#quantum" onClick={() => setMobileMenuOpen(false)} className="block text-xs text-[#a1a1aa] hover:text-white py-1">Post-Quantum Armor</a>
             <a href="#mobile" onClick={() => setMobileMenuOpen(false)} className="block text-xs text-[#a1a1aa] hover:text-white py-1">Mobile Zero-Install</a>
             <a href="/dashboard.html" className="block text-xs text-amber-400 font-medium py-1">Live Control Center</a>
@@ -309,7 +309,7 @@ export default function LandingPage() {
               <div className="lg:col-span-5 p-5 rounded-2xl bg-[#141417]/80 border border-[#27272a] flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[11px] font-mono text-[#71717a] uppercase tracking-wider font-bold">SHANNON ENTROPY</span>
-                  <span className="text-[11px] font-mono text-amber-400 font-semibold">7.96 / 8.00 BITS</span>
+                  <span className="text-[11px] font-mono text-amber-400 font-semibold">2.58 / 2.58 BITS</span>
                 </div>
                 <div className="my-auto py-2">
                   <LiveEntropyWaveform />
@@ -354,14 +354,14 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* 47-Vector DEFCON-1 Sovereign Defense Grid */}
+      {/* 48-Vector Privacy Defense Grid */}
       <section id="vectors" className="max-w-7xl mx-auto px-6 py-20 relative z-10 border-t border-[#27272a]">
         <div className="text-center max-w-3xl mx-auto mb-16">
           <span className="text-xs font-mono uppercase tracking-widest text-amber-400 font-bold px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20">
             DEFCON-1 ZERO-LEAKAGE SINKHOLE
           </span>
           <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white mt-4 font-display">
-            The 47-Vector Sovereign Defense Matrix
+            The 48-Vector Privacy Defense Matrix
           </h2>
           <p className="text-sm sm:text-base text-[#a1a1aa] mt-3 leading-relaxed">
             Eliminates cross-app tracking, first-party proxy leaks, DGA malware C2s, WebRTC STUN LAN exposure, deep link traps, and spatial sensor correlation across all devices with zero performance penalty.
@@ -855,9 +855,9 @@ export default function LandingPage() {
               <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center mb-4 border border-purple-500/20">
                 <Cpu className="w-5 h-5" />
               </div>
-              <h4 className="text-base font-bold text-white font-mono">7.96 / 8.00 Bits Quantum Entropy</h4>
+              <h4 className="text-base font-bold text-white font-mono">2.58 / 2.58 Bits AI Graph Entropy</h4>
               <p className="text-xs text-[#a1a1aa] mt-2 leading-relaxed">
-                Multi-source hardware thermal jitter + CPU clock skew pooled through a SHA3-512 quantum mixer.
+                Six-taxonomy greedy entropy balancing flattens ad-attribution signals toward uniform noise (Hmax = log2(6) ≈ 2.58 bits).
               </p>
             </div>
           </div>

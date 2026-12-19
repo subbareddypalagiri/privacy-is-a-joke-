@@ -89,8 +89,8 @@ export const showcaseVectors: ShowcaseVector[] = [
     glowColor: "rgba(6, 182, 212, 0.45)",
     icon: Sparkles,
     techDetail: "Poisson Differential Randomization",
-    statsLabel: "Entropy Injected",
-    statsValue: "+7.96 Bits"
+    statsLabel: "Entropy Seed",
+    statsValue: "FNV-1a Per-Origin"
   },
   {
     id: 6,

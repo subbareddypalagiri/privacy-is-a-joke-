@@ -153,6 +153,21 @@ export function startControlApi(engine: any, port: number = 5354): http.Server {
       return;
     }
 
+    if (url.pathname === '/api/probe' && req.method === 'GET') {
+      const targetDomain = (url.searchParams.get('domain') || '').trim().toLowerCase();
+      if (!targetDomain || !targetDomain.includes('.')) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Provide a valid ?domain= parameter' }));
+        return;
+      }
+      const evaluation = typeof engine.evaluateDomainDecision === 'function'
+        ? engine.evaluateDomainDecision(targetDomain)
+        : { domain: targetDomain, blocked: false, decision: 'ALLOWED', reason: 'Standby', zone: 'ZONE_B_ENCRYPTED' };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ...evaluation, daemonRunning: Boolean(engine.stats?.running) }));
+      return;
+    }
+
     if (url.pathname === '/api/quantum/stats' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(

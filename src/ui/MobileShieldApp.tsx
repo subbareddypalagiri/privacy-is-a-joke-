@@ -231,32 +231,32 @@ export const MobileShieldApp: React.FC = () => {
   const activeUpstream = UPSTREAM_LABELS[stats.upstreamMode] || UPSTREAM_LABELS.cloudflare_doh;
 
   return (
-    <div className="fuf-mobile-shell min-h-screen bg-[#070709] text-zinc-100 relative overflow-x-hidden pb-24 antialiased">
-      {/* Subtle Anodized Radial Top Light (Restrained Linear/Apple Depth) */}
+    <div className="fuf-mobile-shell min-h-screen bg-[#000000] text-zinc-100 relative overflow-x-hidden pb-24 antialiased selection:bg-amber-500/30 selection:text-amber-200">
+      {/* Subtle APEX Grid + Warm Amber/Gold Top Light (Matches Website & Desktop) */}
+      <div className="fixed inset-0 fuf-apex-grid pointer-events-none opacity-80" />
       <div
         className="fixed inset-x-0 top-0 h-72 pointer-events-none transition-opacity duration-700"
         style={{
           background: stats.active
-            ? 'radial-gradient(ellipse 85% 60% at 50% -10%, rgba(16, 185, 129, 0.14), transparent 72%)'
-            : 'radial-gradient(ellipse 85% 60% at 50% -10%, rgba(255, 255, 255, 0.06), transparent 72%)',
+            ? 'radial-gradient(ellipse 85% 60% at 50% -10%, rgba(245, 158, 11, 0.24), rgba(234, 88, 12, 0.08) 45%, transparent 72%)'
+            : 'radial-gradient(ellipse 85% 60% at 50% -10%, rgba(245, 158, 11, 0.08), transparent 72%)',
         }}
       />
-      {/* Micro-grain texture overlay */}
       <div className="fixed inset-0 fuf-mobile-noise opacity-[0.022] pointer-events-none" />
 
       {/* Precision Sticky Top Navigation Header */}
-      <header className="sticky top-0 z-30 bg-[#070709]/85 backdrop-blur-2xl border-b border-white/[0.07] px-4 py-3">
+      <header className="sticky top-0 z-30 bg-[#000000]/85 backdrop-blur-2xl border-b border-amber-500/15 px-4 py-3">
         <div className="max-w-md mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.1] flex items-center justify-center shrink-0">
-              <Shield className="w-3.5 h-3.5 text-zinc-100 stroke-[1.8]" />
+            <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center shrink-0">
+              <Shield className="w-3.5 h-3.5 text-amber-400 stroke-[1.8]" />
             </div>
             <div className="flex items-baseline gap-2 min-w-0">
               <h1 className="font-display text-[15px] font-semibold text-white tracking-tight truncate">
                 FUF-404
               </h1>
-              <span className="text-[11px] font-mono text-zinc-500 hidden xs:inline">
-                v1.0
+              <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/25">
+                APEX
               </span>
             </div>
           </div>
@@ -264,7 +264,7 @@ export const MobileShieldApp: React.FC = () => {
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/[0.035] border border-white/[0.08] shrink-0">
             <span
               className={`w-1.5 h-1.5 rounded-full transition-colors ${
-                stats.active ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]' : 'bg-zinc-500'
+                stats.active ? 'bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.95)]' : 'bg-zinc-500'
               }`}
             />
             <span className="text-[11px] font-mono font-medium text-zinc-300 tabular-nums">
@@ -306,7 +306,7 @@ export const MobileShieldApp: React.FC = () => {
                   aria-label={stats.active ? 'Disable Protection' : 'Enable Protection'}
                   className={`fuf-switch-track relative inline-flex h-9 w-[62px] shrink-0 cursor-pointer items-center rounded-full border p-1 ${
                     stats.active
-                      ? 'bg-emerald-500/90 border-emerald-400/60 shadow-[0_0_24px_-4px_rgba(16,185,129,0.5)]'
+                      ? 'bg-amber-500 border-amber-400/70 shadow-[0_0_24px_-4px_rgba(245,158,11,0.55)]'
                       : 'bg-zinc-800/90 border-white/[0.12]'
                   } ${busy ? 'opacity-60' : ''}`}
                 >
@@ -326,7 +326,7 @@ export const MobileShieldApp: React.FC = () => {
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden flex">
                   <div
-                    className="h-full bg-emerald-400/90 transition-all duration-500"
+                    className="h-full bg-amber-400/90 transition-all duration-500"
                     style={{ width: `${Math.min(100, Math.max(stats.blockedQueries > 0 ? 4 : 0, blockRateNum))}%` }}
                   />
                   <div
@@ -903,7 +903,7 @@ export const MobileShieldApp: React.FC = () => {
                 <div className="relative">
                   <tab.icon className={`w-[18px] h-[18px] ${isActive ? 'stroke-[2]' : 'stroke-[1.5]'}`} />
                   {isActive && stats.active && tab.id === 'OVERVIEW' && (
-                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
                   )}
                 </div>
                 <span className={`text-[10px] tracking-tight ${isActive ? 'font-semibold' : 'font-medium'}`}>

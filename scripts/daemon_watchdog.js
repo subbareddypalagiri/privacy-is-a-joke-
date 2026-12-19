@@ -26,8 +26,13 @@ let isShuttingDown = false;
 function restoreDnsDhcp() {
   console.log('\n[FUF Watchdog] 🔄 Triggering Emergency DNS Rollback to DHCP...');
   try {
-    const psCmd = `Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { netsh interface ip set dns name $_.Name source=dhcp; netsh interface ipv6 set dns name $_.Name source=dhcp }`;
-    execSync(`powershell -NoProfile -Command "${psCmd}"`, { stdio: 'inherit' });
+    const psCmd =
+      "$targets = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase); " +
+      "Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -or $_.Name -match 'Wi-Fi|Ethernet' } | ForEach-Object { [void]$targets.Add($_.Name) }; " +
+      "Get-DnsClientServerAddress -ErrorAction SilentlyContinue | Where-Object { $_.ServerAddresses -contains '127.0.0.1' -or $_.ServerAddresses -contains '::1' } | ForEach-Object { [void]$targets.Add($_.InterfaceAlias) }; " +
+      "foreach ($a in $targets) { netsh interface ip set dns name=\"$a\" source=dhcp | Out-Null; netsh interface ipv6 set dns name=\"$a\" source=dhcp | Out-Null }; " +
+      "ipconfig /flushdns | Out-Null";
+    execSync(`powershell -NoProfile -Command "${psCmd.replace(/"/g, '\\"')}"`, { stdio: 'inherit' });
     console.log('[FUF Watchdog] ✅ Windows DNS successfully restored to ISP defaults.');
   } catch (err) {
     console.error('[FUF Watchdog] ⚠️ Rollback warning:', err.message);

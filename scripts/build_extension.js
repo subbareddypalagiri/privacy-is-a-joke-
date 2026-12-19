@@ -10,6 +10,7 @@ async function runBuild() {
   console.log('🚀 Step 1: Building UI (Popup & Dashboard)...');
   await build({
     configFile: false,
+    base: './',
     plugins: [react()],
     build: {
       outDir: resolve(__dirname, '../dist'),
